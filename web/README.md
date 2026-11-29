@@ -1,32 +1,24 @@
-# React + TypeScript + Vite
+# Prescribing Drug LLM — Web UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + TypeScript + Vite frontend for FDA Label Prescribing Q&A, styled with the Basel pharmaceutical design system documented in [DESIGN.md](../DESIGN.md).
 
-Currently, two official plugins are available:
+## Scripts
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Run from `web/`:
 
-## React Compiler
+| Command | Description |
+| --- | --- |
+| `npm install` | Install frontend dependencies |
+| `npm run dev` | Start Vite dev server on `:5173` (proxies `/api` to `http://127.0.0.1:8000`) |
+| `npm run build` | Type-check (`tsc -b`) and build production bundle to `dist/` |
+| `npm run preview` | Preview the production build locally |
+| `npm test` | Run unit tests (`node --test test/*.test.ts`) |
+| `npm run lint` | Lint with `oxlint` |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Structure
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-	"$schema": "./node_modules/oxlint/configuration_schema.json",
-	"plugins": ["react", "typescript", "oxc"],
-	"options": {
-		"typeAware": true
-	},
-	"rules": {
-		"react/rules-of-hooks": "error",
-		"react/only-export-components": ["warn", { "allowConstantExport": true }]
-	}
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+- `src/App.tsx` — Main chat thread, model picker (`Qwen` / `Gemini`), active drug context, and citation viewer state
+- `src/api.ts` — `POST /api/ask` client and TypeScript types mirroring `AskResponse`
+- `src/chat.ts` — Conversation history builder, source numbering, boxed warning tracking, and follow-up helpers
+- `src/components/` — `ChatTurn`, `Composer`, `BoxedWarning`, `LabelFooter`, `PageViewer`, `Icons`
+- `test/` — Node test runner suites (`api.test.ts`, `chat.test.ts`)

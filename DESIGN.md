@@ -266,7 +266,7 @@ Every corner is square (0 radius). Markers, flags, status chips, the question bl
 
 Border weight signals rank: 1px hairline grey between rows; 2px ink for controls, error frames, caution chips, the top of the example list and the label metadata divider; 2px cobalt for markers and the quoted passage; 3px vermilion for boxed warnings. Focus is a 3px cobalt outline offset 2px (yellow on the masthead).
 
-Icons are inline stroke SVGs on a 20px grid with a 2px stroke in the current color: a warning triangle and an upward send arrow.
+Icons are inline stroke SVGs on a 20px grid with a 2px stroke in the current color: a warning triangle, an upward send arrow, and a close/remove cross (`×`).
 
 ## Components
 
@@ -276,16 +276,18 @@ Square, bordered, and inverted on hover.
 - **Masthead** (`button-header`): transparent with a 2px paper border; hover fills paper with cobalt text; disabled at 55% opacity.
 - **Send** (`button-send`): borderless cobalt square joined to the composer; deeper cobalt on hover; cobalt wash with soft ink when disabled.
 
-### Chips
+### Chips & Toggles
 - **Caution status**: yellow, 2px ink border, 800 weight.
 - **Answered status**: bare cobalt text at 800, no fill or border. A status line reports one of the four response states and nothing else.
 - **Unverified flag**: borderless yellow block at 800, inline after the source name.
+- **Model toggle**: segmented 2px ink-bordered radio group above the composer (`Qwen` / `Gemini`), with the active option filled cobalt with paper text and inactive options on paper with cobalt-wash hover.
+- **Follow-up context pills**: cobalt-wash chips with a 2px cobalt border above the composer showing active follow-up drug IDs, each with a `CloseIcon` button to remove that drug from context.
 
 ### Cards / Containers
 There are no generic cards. The framed containers are the error row (2px ink, wraps its retry button below on narrow widths), the quoted passage (2px cobalt on paper), the viewer notice (solid yellow with the warning icon), and the boxed warning.
 
 ### Inputs / Fields
-The composer is a 2px ink frame holding a borderless auto-growing textarea (3.25rem to 10rem) and the send square. On focus the frame turns cobalt and gains a 2px cobalt outline. The caret is cobalt and the placeholder soft ink.
+The composer dock holds the model toggle bar, any active follow-up context pills, the composer frame, and the fine-print disclaimer. The composer itself is a 2px ink frame holding a borderless auto-growing textarea (3.25rem to 10rem) and the send square. On focus the frame turns cobalt and gains a 2px cobalt outline. The caret is cobalt and the placeholder soft ink.
 
 ### Navigation
 The cobalt masthead holds the product name on the left and New chat on the right. There are no other navigation items.

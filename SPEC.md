@@ -26,26 +26,26 @@ A RAG application that answers natural-language questions about one drug, or a p
 4. **Python version:** 3.14. If a required package has no 3.14 wheel, drop to 3.12 (pre-approved).
 5. **Drug-name recognition is a dictionary lookup.** Case-insensitive, word-boundary matching against the brand and generic names in `data/drugs.csv`. No NER model.
 6. **Local only.** The app runs on the author's machine. It has no deployment and no auth.
-7. The Gemini API (Google's free or paid tier) receives the question text and the retrieved label text. No patient data is entered, and the UI says so.
+7. The selected LLM API (`GROQ_API_KEY` for Qwen 3.8 by default, or `GEMINI_API_KEY` when Gemini is selected) receives only the question text, optional in-session conversation history, and the retrieved label text. No patient data is entered, and the UI says so.
 
 ## Tech Stack
 
-| Layer            | Choice                                                                                                                                                                                |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Python           | 3.14 (fallback 3.12), managed with `uv`                                                                                                                                               |
-| PDF parsing      | PyMuPDF (`pymupdf`) for text, page numbers and page images; `pdfplumber` for tables. Compared on 5 labels (see Testing).                                                              |
-| Embeddings       | `BAAI/bge-base-en-v1.5` via `sentence-transformers`, run locally                                                                                                                      |
-| Sparse retrieval | `rank-bm25`                                                                                                                                                                           |
-| Reranker         | `BAAI/bge-reranker-base` via `sentence-transformers` `CrossEncoder`                                                                                                                   |
-| Vector database  | ChromaDB `PersistentClient` at `data/index/chroma/`, one collection `labels`, cosine distance, BGE embeddings passed in explicitly                                                    |
-| LLM              | Gemini via `google-genai`, structured JSON output (`response_json_schema` from a Pydantic model). Model set by the `GEMINI_MODEL` env var, default `gemini-3.8-flash`. Temperature 0. |
-| API              | FastAPI + Uvicorn                                                                                                                                                                     |
-| Frontend         | React + Vite + TypeScript, a single page                                                                                                                                              |
-| Lint/test        | `ruff`, `pytest`; `tsc` via `npm run build`, `eslint` (Vite template)                                                                                                                 |
+| Layer            | Choice                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Python           | 3.14 (fallback 3.12), managed with `uv`                                                                                                                                                                                                     |
+| PDF parsing      | PyMuPDF (`pymupdf`) for bold-filtered text, page numbers, and page images; `pdfplumber` for tables. Compared on 5 labels in `eval/results/parser_check.md`.                                                                                 |
+| Embeddings       | `BAAI/bge-base-en-v1.5` via `sentence-transformers`, run locally                                                                                                                                                                            |
+| Sparse retrieval | `rank-bm25`                                                                                                                                                                                                                                 |
+| Reranker         | `BAAI/bge-reranker-base` via `sentence-transformers` `CrossEncoder`                                                                                                                                                                         |
+| Vector database  | ChromaDB `PersistentClient` at `data/index/chroma/`, one collection `labels`, cosine distance, BGE embeddings passed in explicitly                                                                                                          |
+| LLM              | Qwen via Groq (`GROQ_MODEL`, default `qwen/qwen3.8-27b`) and Gemini via `google-genai` (`GEMINI_MODEL`, default `gemini-3.8-flash`), structured JSON output (`AnswerModel` schema), temperature 0, 1024 max output tokens, 30s timeout.       |
+| API              | FastAPI + Uvicorn (with in-memory per-IP rate limiting and security headers)                                                                                                                                                                |
+| Frontend         | React 19 + Vite + TypeScript, a single page                                                                                                                                                                                                 |
+| Lint/test        | `ruff`, `pytest`; `tsc -b && vite build`, `oxlint`, `node --test`                                                                                                                                                                           |
 
 ## Corpus
 
-There are 28 drugs, listed in `data/drugs.csv`. Columns: `drug_id, generic, brands, dailymed_setid, pdf_url, manufacturer, label_revision_date, high_risk`.
+There are 28 drugs, listed in `data/drugs.csv`. Columns: `drug_id, generic, brands, generic_display, brands_display, dailymed_setid, pdf_url, manufacturer, label_revision_date, sha256, high_risk`.
 
 - **Common outpatient (22):** atorvastatin, rosuvastatin, simvastatin, lisinopril, losartan, amlodipine, metoprolol succinate, carvedilol, spironolactone, metformin, empagliflozin, levothyroxine, omeprazole, pantoprazole, sertraline, escitalopram, fluoxetine, bupropion XL, gabapentin, montelukast, albuterol HFA, tamsulosin
 - **High-risk (6):** warfarin, apixaban, rivaroxaban, clopidogrel, insulin glargine, oxycodone ER
@@ -59,29 +59,31 @@ The list deliberately includes interaction pairs inside the corpus: clopidogrel 
 3. **Chunk.** Split by section and subsection, at most about 400 tokens per chunk with roughly 15% overlap inside a section. Each table becomes its own chunk. Chunk metadata: `chunk_id, drug_id, section_number, section_title, page_start, page_end, is_table, label_revision_date`. The Highlights box on page 1 becomes its own chunk with `section_number="H"`. Output goes to `data/processed/chunks.jsonl`.
 4. **Index.** Embed all chunks with BGE and upsert them into the Chroma collection, keyed by `chunk_id` and carrying all chunk metadata. Build BM25 over the same chunk text, loaded from `chunks.jsonl` at startup. Rebuilding drops the collection and recreates it.
 5. **Retrieve** for each question:
-   1. Dictionary-match drug names. If no drug in the corpus matches, return `drug_not_found` and skip the LLM.
+   1. Dictionary-match drug names. If no drug in the corpus matches, fall back to `context_drugs` (or the latest turn's drugs in `history`). If still empty, return `drug_not_found` and skip the LLM. Questions matching more than 2 drugs return HTTP 422.
    2. Filter to the matched labels: Chroma `where={"drug_id": {"$in": [...]}}` for dense search, and the same filter on the BM25 candidates.
    3. Run hybrid search: top 30 by BM25 and top 30 from a Chroma dense query, merged with reciprocal rank fusion.
    4. Add a section boost from question keywords (dose/renal/hepatic → 2, 8, 12; interaction → 7; pregnancy/lactation → 8; contraindicat* → 4).
    5. Rerank and keep the top 8 chunks, at least 2 per drug for pair questions.
    6. If the top rerank score falls below a threshold (tuned on the dev set), return `low_confidence` without calling the LLM.
-6. **Generate.** Gemini gets the question and the top chunks (each tagged with `chunk_id`). It must answer only from those chunks and return JSON matching `AnswerModel`: a status, a short summary, and a list of claims, each with citations of `chunk_id` plus a verbatim quote. When the chunks don't answer the question, it must return `not_in_label`.
-7. **Verify (deterministic).** For every citation, check that the `chunk_id` was among the retrieved chunks and that the quote appears in that chunk's text, after normalizing whitespace, hyphenation and quote characters. A citation that fails is marked `flagged: true`. A claim with no valid citation is removed. If every claim is removed, the status becomes `not_in_label`.
-8. **Boxed warning.** If any matched drug has a `BOXED WARNING` chunk, it is attached to the response. This does not depend on the LLM.
+6. **Generate.** The selected model (`qwen` via Groq by default, or `gemini` via `google-genai`) gets the question, optional delimited conversation history, and the top chunks (each tagged with `chunk_id`). It must answer only from those chunks and return JSON matching `AnswerModel`: a status, an empty summary, and a list of claims, each with citations of `chunk_id` plus a verbatim quote. When the chunks don't answer the question, it must return `not_in_label`.
+7. **Verify (deterministic).** For every citation, check that the `chunk_id` was among the retrieved chunks and that the quote appears in that chunk's text, after normalizing whitespace, hyphenation and quote characters, and resolve the specific 1-indexed PDF page within `[page_start, page_end]`. A citation that fails is marked `flagged: true`. A claim with no valid citation is removed. If every claim is removed, the status becomes `not_in_label`.
+8. **Boxed warning.** If any matched drug has a `BOXED WARNING` chunk (preloaded at API startup), it is attached to the response. This does not depend on the LLM.
 
 ## API Contract
 
 ```
 GET  /api/drugs                         → [{drug_id, generic, brands, manufacturer, label_revision_date, pdf_url}]
-POST /api/ask      {question: str}      → AskResponse
+POST /api/ask      {question, model?, history?, context_drugs?} → AskResponse
 GET  /api/labels/{drug_id}/pages/{n}    → image/png (rendered with PyMuPDF, 1-indexed page)
 ```
+
+`POST /api/ask` accepts `question` (1–500 chars), `model` (`"qwen"` default or `"gemini"`), `history` (up to 20 `{question, answer, drugs}` turns), and `context_drugs` (up to 2 drug IDs). Rate limits: 30 req/min on `/api/ask` and 60 req/min on `/api/labels/{drug_id}/pages/{n}` per client IP (in-memory sliding window). Responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'`.
 
 ```jsonc
 // AskResponse
 {
   "status": "answered" | "not_in_label" | "drug_not_found" | "low_confidence",
-  "summary": "string",                        // empty unless answered
+  "summary": "string",                        // empty
   "claims": [{
     "text": "string",
     "citations": [{
@@ -99,9 +101,9 @@ Questions are not written to disk or logs (no query logging). Input validation: 
 
 ## UI (single page, chat)
 
-- A chat thread with a docked composer (Enter sends, Shift+Enter adds a line). The empty state lists example questions.
+- A chat thread with a docked composer (Enter sends, Shift+Enter adds a line) and a `Model` toggle (`Qwen` / `Gemini`). The empty state lists example questions.
 - The conversation is held in memory only. A reload or "New chat" clears it.
-- The API stays single-question. When the latest question returns `drug_not_found` after an earlier answer, the UI offers an "Ask this about …" button that sends it with the last drug(s) appended. Nothing is assumed without that press, because an unlisted drug looks the same as no drug.
+- Active drug context stays active across follow-up turns (`context_drugs` + in-memory `history`), shown as removable drug pills above the composer. When a turn still returns `drug_not_found` after an earlier answer (e.g., if context pills were cleared), the UI offers an "Ask this about …" button that sends it with the last drug(s) appended.
 - Each answer shows a status badge and the claims, each followed by numbered sources (drug, section, page). Pressing a source shows the quote and the rendered page image: in a side panel on wide screens, in a dialog on narrow ones. A flagged citation is marked "Unverified".
 - Boxed warnings sit above the answer. The full text shows the first time a drug appears in the conversation; later answers show a red bar that expands. Text conveys the meaning, not color alone.
 - Each answer lists each label's manufacturer, revision date and PDF link.
@@ -111,25 +113,25 @@ Questions are not written to disk or logs (no query logging). Input validation: 
 ## Commands
 
 ```bash
-uv sync                                                  # install Python deps
-uv run python -m prescribing_drug_llm.download           # fetch PDFs from data/drugs.csv
-uv run python -m prescribing_drug_llm.build_index        # parse → chunk → embed → BM25
-uv run uvicorn prescribing_drug_llm.api:app --reload     # API on :8000
-cd web && npm install && npm run dev                     # UI on :5173 (proxies /api → :8000)
-cd web && npm test && npm run build && npm run lint      # test, type-check, build and lint UI
-uv run pytest                                            # unit + integration tests (no network)
-uv run ruff check . && uv run ruff format --check .      # lint Python
-uv run python -m eval.run --system rag --split test      # run eval, writes eval/results/
-uv run python -m eval.run --system baseline --split test # Gemini without retrieval
-uv run python -m eval.report                             # summary table → eval/results/summary.md
+uv sync                                                                # install Python deps
+uv run python -m prescribing_drug_llm.download                         # fetch PDFs from data/drugs.csv
+uv run python -m prescribing_drug_llm.build_index                      # parse → chunk → embed → BM25
+uv run uvicorn prescribing_drug_llm.api:app --reload                   # API on :8000
+cd web && npm install && npm run dev                                   # UI on :5173 (proxies /api → :8000)
+cd web && npm test && npm run build && npm run lint                    # test, type-check, build and lint UI
+uv run pytest                                                          # unit + integration tests (no network)
+uv run ruff check . && uv run ruff format --check .                    # lint Python
+uv run python -m eval.run --system rag-hybrid --split test --model gemini  # run eval, writes eval/results/
+uv run python -m eval.run --system baseline --split test --model gemini    # LLM without retrieval
+uv run python -m eval.report --split test                              # summary table → eval/results/summary.md
 ```
 
-`GEMINI_API_KEY` and `GEMINI_MODEL` are read from the environment or a gitignored `.env`.
+`GROQ_API_KEY`, `GROQ_MODEL`, `GEMINI_API_KEY`, and `GEMINI_MODEL` are read from the environment or a gitignored `.env`.
 
 ## Project Structure
 
 ```
-SPEC.md, PRODUCT.md, README.md
+SPEC.md, PRODUCT.md, DESIGN.md, README.md
 src/prescribing_drug_llm/
   download.py      parse.py      chunk.py      build_index.py
   retrieve.py      generate.py   verify.py     api.py      models.py
@@ -140,12 +142,15 @@ data/
   index/chroma/             Chroma persistent store, gitignored
 eval/
   questions.jsonl           committed: dev + test gold set
-  run.py  judge.py  report.py
-  results/                  committed: final run outputs + summary.md
+  parser_check.py  run.py   judge.py  report.py
+  results/                  committed: final run outputs + summary.md + parser_check.md
 tests/
   fixtures/                 one small real label PDF + expected sections
-  test_parse.py  test_chunk.py  test_retrieve.py  test_verify.py  test_api.py
-web/                        Vite React TS app (src/App.tsx, src/components/, src/api.ts)
+  test_api.py      test_chunk.py         test_download.py
+  test_eval_metrics.py  test_eval_run.py test_generate_models.py
+  test_judge.py    test_parse.py         test_retrieve.py
+  test_smoke.py    test_verify.py
+web/                        Vite React TS app (src/App.tsx, src/chat.ts, src/api.ts, src/components/, test/)
 ```
 
 ## Code Style
@@ -250,7 +255,7 @@ The same Gemini model with no retrieval, answering the same 45 test questions un
 
 ## Boundaries
 
-- **Always:** answer only from retrieved label text; show section, page and quote for every claim; show the label revision date and manufacturer; run `pytest` and `ruff` before committing; keep `GEMINI_API_KEY` in env or `.env`.
+- **Always:** answer only from retrieved label text; show section, page and quote for every claim; show the label revision date and manufacturer; run `pytest` and `ruff` before committing; keep API keys (`GROQ_API_KEY`, `GEMINI_API_KEY`) in env or `.env`.
 - **Ask first:** adding a dependency not listed here; changing the Python version to anything other than the pre-approved 3.12 fallback; adding or swapping drugs; changing the evaluation targets or question counts; replacing ChromaDB.
 - **Never:** commit secrets or `.env`; log or store user questions; let the RAG path fall back to the model's general knowledge; tune on the test split; edit gold answers to match system output; make live API calls in unit tests.
 
@@ -271,7 +276,7 @@ The same Gemini model with no retrieval, answering the same 45 test questions un
 - More than two drugs per question, or class-level questions ("all statins"): these need different retrieval.
 - Multiple manufacturers or generic labels per drug: one innovator label per drug.
 - Non-PLR (old-format) labels: section detection relies on the numbered PLR sections.
-- Fine-tuning, conversation memory and follow-up questions.
+- Fine-tuning and persistent cross-session conversation memory (in-session follow-up history and drug context are supported).
 - An NER model for drug names: a dictionary is enough for 28 drugs.
 - Answer streaming.
 

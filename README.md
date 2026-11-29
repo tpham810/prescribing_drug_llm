@@ -46,17 +46,19 @@ cd web && npm test && npm run build && npm run lint
 Once `eval/questions.jsonl` is populated (T9):
 
 ```bash
-uv run python -m eval.run --system rag-dense --split dev
-uv run python -m eval.run --system rag-hybrid --split dev
-uv run python -m eval.run --system baseline --split dev
+uv run python -m eval.run --system rag-dense --split dev --model gemini
+uv run python -m eval.run --system rag-hybrid --split dev --model gemini
+uv run python -m eval.run --system baseline --split dev --model gemini
 uv run python -m eval.report --split dev
 ```
+
+Pass `--model qwen` to evaluate Qwen via Groq instead of Gemini (`--model gemini` is the default in `eval.run`).
 
 For the final test-split run (T15):
 
 ```bash
-uv run python -m eval.run --system rag-hybrid --split test
-uv run python -m eval.run --system baseline --split test
+uv run python -m eval.run --system rag-hybrid --split test --model gemini
+uv run python -m eval.run --system baseline --split test --model gemini
 uv run python -m eval.report --split test
 ```
 
@@ -67,8 +69,10 @@ Results will be written to `eval/results/summary.md` after running `eval.report`
 - **Citation support:** ≥ 90%
 - **Abstention correctness:** ≥ 80%
 
-## Known Limits
+## Features & Known Limits
 
+- **Model switching & follow-up context:** The UI defaults to Qwen (`qwen/qwen3.8-27b` via Groq) and lets you switch to Gemini (`gemini-3.8-flash`). Once a drug is matched, its context stays active for follow-up questions (with removable context pills and in-memory conversation history).
+- **Rate limiting:** `/api/ask` is limited to 30 requests/minute and `/api/labels/{drug_id}/pages/{page_num}` to 60 requests/minute per client IP.
 - **PLR format only:** Section detection relies on numbered PLR sections (`1`–`17`, plus `BOXED WARNING`).
 - **One label per drug:** Maps generics and brands in `data/drugs.csv` to a single DailyMed label per drug.
 - **No off-label coverage:** Questions not addressed by the FDA label return `not_in_label` or `low_confidence`, and out-of-corpus drugs return `drug_not_found`.
