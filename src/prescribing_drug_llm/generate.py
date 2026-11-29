@@ -1,0 +1,194 @@
+"""Grounded answer generation pipeline with deterministic verification."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_CSV, DEFAULT_RAW_DIR, Chunk
+from prescribing_drug_llm.models import (
+    AnswerModel,
+    AskResponse,
+    BoxedWarningItem,
+    LabelInfo,
+)
+from prescribing_drug_llm.retrieve import match_drugs, retrieve
+from prescribing_drug_llm.verify import verify_claims
+
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+
+_SYSTEM_PROMPT = (
+    "You are a clinical pharmacology assistant answering questions strictly from the "
+    "provided FDA Prescribing Information excerpts.\n\n"
+    "Rules:\n"
+    "1. Use ONLY the provided label chunks. Never use outside or general medical knowledge.\n"
+    "2. If the provided chunks do not contain enough information to answer the question, "
+    'return status="not_in_label", summary="", and claims=[].\n'
+    "3. Every claim must cite one or more chunk_ids from the provided chunks, with an "
+    "exact verbatim quote copied from that chunk.\n"
+    "4. Keep summary concise and factual. Do not invent doses, populations, or "
+    "recommendations."
+)
+
+
+class GeminiCallError(RuntimeError):
+    """Raised when the Gemini API call fails, times out, or returns invalid JSON."""
+
+
+def _load_label_metadata(csv_path: Path = DEFAULT_CSV) -> dict[str, LabelInfo]:
+    """Load label metadata keyed by drug_id from drugs.csv."""
+    meta: dict[str, LabelInfo] = {}
+    with csv_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            drug_id = row["drug_id"].strip()
+            meta[drug_id] = LabelInfo(
+                drug_id=drug_id,
+                manufacturer=row["manufacturer"].strip(),
+                label_revision_date=row["label_revision_date"].strip(),
+                pdf_url=row["pdf_url"].strip(),
+            )
+    return meta
+
+
+def _load_boxed_warnings(
+    drug_ids: list[str],
+    chunks_path: Path = DEFAULT_CHUNKS_PATH,
+) -> list[BoxedWarningItem]:
+    """Return BOXED WARNING chunks for any matched drug that has one."""
+    if not drug_ids or not chunks_path.exists():
+        return []
+    wanted = set(drug_ids)
+    by_drug: dict[str, list[Chunk]] = {}
+    with chunks_path.open(encoding="utf-8") as f:
+        for line in f:
+            raw = json.loads(line)
+            if raw.get("drug_id") in wanted and raw.get("section_number") == "BOXED WARNING":
+                c = Chunk(**raw)
+                by_drug.setdefault(c.drug_id, []).append(c)
+
+    items: list[BoxedWarningItem] = []
+    for drug_id in drug_ids:
+        bw_chunks = by_drug.get(drug_id, [])
+        if bw_chunks:
+            items.append(
+                BoxedWarningItem(
+                    drug_id=drug_id,
+                    text="\n".join(c.text for c in bw_chunks),
+                    page=bw_chunks[0].page_start,
+                )
+            )
+    return items
+
+
+def _format_chunks_prompt(question: str, chunks: list[Chunk]) -> str:
+    """Format retrieved chunks and the user question into the LLM prompt."""
+    blocks = []
+    for c in chunks:
+        blocks.append(
+            f"[chunk_id: {c.chunk_id} | drug: {c.drug_id} | §{c.section_number} "
+            f"{c.section_title} | p.{c.page_start}-{c.page_end}]\n{c.text}"
+        )
+    context = "\n\n---\n\n".join(blocks)
+    return f"Question: {question}\n\nLabel Excerpts:\n{context}"
+
+
+def _call_gemini(
+    question: str,
+    chunks: list[Chunk],
+    client: Any | None = None,
+    model: str | None = None,
+) -> AnswerModel:
+    """Call Gemini with structured JSON output and temperature 0."""
+    load_dotenv()
+    if client is None:
+        api_key = os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise GeminiCallError("GEMINI_API_KEY is not set")
+        client = genai.Client(api_key=api_key)
+    model_name = model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+
+    prompt = _format_chunks_prompt(question, chunks)
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=_SYSTEM_PROMPT,
+                temperature=0.0,
+                response_mime_type="application/json",
+                response_json_schema=AnswerModel.model_json_schema(),
+            ),
+        )
+        raw_text = response.text or ""
+        return AnswerModel.model_validate_json(raw_text)
+    except Exception as exc:
+        raise GeminiCallError(f"Gemini generation failed: {exc}") from exc
+
+
+def answer(
+    question: str,
+    *,
+    client: Any = None,
+    retriever: Callable[[str], tuple[list[Chunk], float | None]] | None = None,
+    csv_path: Path = DEFAULT_CSV,
+    raw_dir: Path = DEFAULT_RAW_DIR,
+    chunks_path: Path = DEFAULT_CHUNKS_PATH,
+    boxed_warnings_override: list[BoxedWarningItem] | None = None,
+) -> AskResponse:
+    """Run the full RAG pipeline: drug match -> retrieve -> generate -> verify."""
+    matched = match_drugs(question, csv_path=csv_path)
+    if not matched:
+        return AskResponse(status="drug_not_found")
+    if len(matched) > 2:
+        raise ValueError(f"Questions may reference at most 2 drugs (matched {len(matched)}).")
+
+    label_meta = _load_label_metadata(csv_path)
+    labels = [label_meta[d] for d in matched if d in label_meta]
+    boxed = (
+        boxed_warnings_override
+        if boxed_warnings_override is not None
+        else _load_boxed_warnings(matched, chunks_path=chunks_path)
+    )
+
+    chunks, _top_score = (
+        retriever(question) if retriever is not None else retrieve(question, matched_drugs=matched)
+    )
+    if not chunks:
+        return AskResponse(
+            status="not_in_label",
+            boxed_warnings=boxed,
+            labels=labels,
+        )
+
+    llm_out = _call_gemini(question, chunks, client=client)
+    if llm_out.status == "not_in_label":
+        return AskResponse(
+            status="not_in_label",
+            boxed_warnings=boxed,
+            labels=labels,
+        )
+
+    retrieved_map = {c.chunk_id: c for c in chunks}
+    verified_claims = verify_claims(llm_out.claims, retrieved_map, raw_dir=raw_dir)
+    if not verified_claims:
+        return AskResponse(
+            status="not_in_label",
+            boxed_warnings=boxed,
+            labels=labels,
+        )
+
+    return AskResponse(
+        status="answered",
+        summary=llm_out.summary,
+        claims=verified_claims,
+        boxed_warnings=boxed,
+        labels=labels,
+    )
