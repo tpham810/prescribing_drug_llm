@@ -1,32 +1,21 @@
-import { useState } from 'react';
 import type { Citation } from '../api';
 
 interface CitationChipProps {
   citation: Citation;
+  onSelect: (citation: Citation) => void;
 }
 
-export function CitationChip({ citation }: CitationChipProps) {
-  const [expanded, setExpanded] = useState(false);
-
+export function CitationChip({ citation, onSelect }: CitationChipProps) {
   return (
-    <span className="citation-wrapper">
-      <button
-        type="button"
-        className={`citation-chip ${citation.flagged ? 'citation-chip--flagged' : ''}`}
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        {citation.drug_id} §{citation.section_number} p.{citation.page}
-        {citation.flagged ? ' (Unverified)' : ''}
-      </button>
-      {expanded && (
-        <blockquote className="citation-quote">
-          <div className="citation-quote-meta">
-            {citation.section_number} {citation.section_title} — Page {citation.page}
-          </div>
-          <p>{citation.quote}</p>
-        </blockquote>
-      )}
-    </span>
+    <button
+      type="button"
+      className={`citation-chip ${citation.flagged ? 'citation-chip--flagged' : ''}`}
+      onClick={() => onSelect(citation)}
+      title="Open cited quote and PDF page image"
+    >
+      {citation.flagged && <span aria-hidden="true">⚠ </span>}
+      {citation.drug_id} §{citation.section_number} p.{citation.page}
+      {citation.flagged ? ' (Unverified)' : ''}
+    </button>
   );
 }

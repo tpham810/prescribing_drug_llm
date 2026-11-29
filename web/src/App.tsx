@@ -1,20 +1,32 @@
 import { useState, type FormEvent } from 'react';
-import { askQuestion, type AskResponse } from './api';
+import { askQuestion, type AskResponse, type Citation } from './api';
 import { AnswerCard } from './components/AnswerCard';
+import { BoxedWarning } from './components/BoxedWarning';
+import { LabelFooter } from './components/LabelFooter';
+import { PageViewer } from './components/PageViewer';
 import './App.css';
+
+const EXAMPLE_QUESTIONS = [
+  'What is the usual apixaban dose for nonvalvular atrial fibrillation?',
+  'Can clopidogrel be taken with omeprazole?',
+  'What is the boxed warning for lisinopril?',
+  'Can gabapentin be used for alcohol withdrawal?',
+  'What is the ibuprofen dose for back pain?',
+];
 
 export function App() {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<AskResponse | null>(null);
+  const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    const trimmed = question.trim();
+  async function submitQuestion(text: string) {
+    const trimmed = text.trim();
     if (!trimmed) return;
     setLoading(true);
     setError(null);
+    setActiveCitation(null);
     try {
       const data = await askQuestion(trimmed);
       setResponse(data);
@@ -23,6 +35,16 @@ export function App() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submitQuestion(question);
+  }
+
+  function handleExampleClick(example: string) {
+    setQuestion(example);
+    void submitQuestion(example);
   }
 
   return (
@@ -54,14 +76,36 @@ export function App() {
           </button>
         </form>
 
+        <div className="example-chips" role="group" aria-label="Example questions">
+          {EXAMPLE_QUESTIONS.map((ex) => (
+            <button
+              key={ex}
+              type="button"
+              className="example-chip"
+              disabled={loading}
+              onClick={() => handleExampleClick(ex)}
+            >
+              {ex}
+            </button>
+          ))}
+        </div>
+
         {error && (
           <div className="error-banner" role="alert">
             {error}
           </div>
         )}
 
-        {response && <AnswerCard response={response} />}
+        {response && (
+          <>
+            <BoxedWarning warnings={response.boxed_warnings} />
+            <AnswerCard response={response} onSelectCitation={setActiveCitation} />
+            <LabelFooter labels={response.labels} />
+          </>
+        )}
       </main>
+
+      <PageViewer citation={activeCitation} onClose={() => setActiveCitation(null)} />
 
       <footer className="disclaimer-bar">
         Educational use only. Not medical advice. Answers come only from the FDA label shown. Do

@@ -1,8 +1,9 @@
-import type { AskResponse, AskStatus } from '../api';
+import type { AskResponse, AskStatus, Citation } from '../api';
 import { CitationChip } from './CitationChip';
 
 interface AnswerCardProps {
   response: AskResponse;
+  onSelectCitation: (citation: Citation) => void;
 }
 
 const STATUS_LABELS: Record<AskStatus, string> = {
@@ -12,7 +13,7 @@ const STATUS_LABELS: Record<AskStatus, string> = {
   low_confidence: 'Low Confidence',
 };
 
-export function AnswerCard({ response }: AnswerCardProps) {
+export function AnswerCard({ response, onSelectCitation }: AnswerCardProps) {
   return (
     <section className="answer-card" aria-live="polite">
       <div className="status-row">
@@ -31,7 +32,11 @@ export function AnswerCard({ response }: AnswerCardProps) {
                   <p className="claim-text">{claim.text}</p>
                   <div className="claim-citations">
                     {claim.citations.map((cit, cIdx) => (
-                      <CitationChip key={`${cit.chunk_id}-${cIdx}`} citation={cit} />
+                      <CitationChip
+                        key={`${cit.chunk_id}-${cIdx}`}
+                        citation={cit}
+                        onSelect={onSelectCitation}
+                      />
                     ))}
                   </div>
                 </li>
