@@ -7,7 +7,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 ## Phase 1 — Foundation and parsing
 
-### - [ ] T1: Scaffold the project and verify dependencies install
+### - [x] T1: Scaffold the project and verify dependencies install
 
 **Description:** Add the dependencies from SPEC Tech Stack (plus `python-dotenv` and `httpx` — Ask-first for non-SPEC deps) to `pyproject.toml` with a `[build-system]` (src layout, `uv`) and `[tool.pytest.ini_options] pythonpath = ["."]`, configure CPU-only `torch`, set up ruff and pytest, fix `.editorconfig` (`insert_final_newline = true` for Python, 2-space indent for `web/`), extend `.gitignore` with `data/raw/`, `data/processed/`, `data/index/`, `.env`, `web/node_modules/`, and `web/dist/` (keeping `data/drugs.csv` tracked), and add `.env.example`. Verify `node`/`npm` availability. Prove that the risky packages import on Python 3.14 and run a live `GEMINI_API_KEY` / `GEMINI_MODEL` / `response_json_schema` smoke check. If any package lacks 3.14 wheels, switch both `.python-version` and `pyproject.toml` (`requires-python`) to 3.12 (pre-approved) and note it in SPEC.
 
@@ -21,7 +21,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `pyproject.toml`, `.gitignore`, `.env.example`, `src/prescribing_drug_llm/__init__.py`, `tests/test_smoke.py`
 **Scope:** S
 
-### - [ ] T2: `drugs.csv` and the download command
+### - [x] T2: `drugs.csv` and the download command
 
 **Description:** Fill in `data/drugs.csv` for the 28 drugs in SPEC Corpus, using the innovator label from DailyMed: setid, PDF URL, manufacturer, revision date, SHA-256/pin, `high_risk`, display-cased names, and lowercased match keys/aliases (Ask-first if an innovator like Coumadin is unavailable). `download.py` fetches missing PDFs into `data/raw/{drug_id}.pdf`. Re-running it is idempotent, and a failed download returns a non-zero exit.
 
@@ -35,7 +35,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `data/drugs.csv`, `src/prescribing_drug_llm/download.py`
 **Scope:** S
 
-### - [ ] T3: Section parser with page tracking
+### - [x] T3: Section parser with page tracking
 
 **Description:** In `parse.py`, extract text page by page with PyMuPDF and split it into sections and subsections (`WARNING:` boxed warning stored with canonical `section_number = "BOXED WARNING"`, `H` Highlights, `1`…`17`, `2.1`, …), stopping before post-Section-17 appendices (Medication Guide / IFU). Each section records its page range. Commit one real label (apixaban) as a fixture, along with the list of sections expected in it.
 
@@ -49,7 +49,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `src/prescribing_drug_llm/parse.py`, `tests/test_parse.py`, `tests/fixtures/apixaban.pdf`, `tests/fixtures/apixaban_sections.json`
 **Scope:** M
 
-### - [ ] T4: Table extraction and chunker
+### - [x] T4: Table extraction and chunker
 
 **Description:** Extract tables with pdfplumber on each page, serialize them to Markdown, and assign them to the section that contains them. `chunk.py` splits sections into chunks of about 400 tokens with about 15% overlap inside a section, keeps each table as one chunk, and writes `data/processed/chunks.jsonl` with the metadata listed in SPEC.
 
@@ -63,7 +63,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `src/prescribing_drug_llm/chunk.py`, `src/prescribing_drug_llm/parse.py`, `tests/test_chunk.py`
 **Scope:** M
 
-### - [ ] T14: Parser comparison (Phase 1 gate, half-day timebox)
+### - [x] T14: Parser comparison (Phase 1 gate, half-day timebox)
 
 **Description:** For apixaban, rivaroxaban, metformin, simvastatin and insulin glargine, compare PyMuPDF and pdfplumber on (a) section headings detected out of the true count and (b) correct table cells in the renal or dosing tables, checked by hand against the PDF.
 
@@ -77,15 +77,15 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Scope:** S
 
 ### Checkpoint A — all 28 labels parse
-- [ ] All tests pass and ruff is clean
-- [ ] The coverage report matches each label's TOC (plus Boxed Warning where one exists), or gaps are listed
-- [ ] `T14` confirms the text/table split on 5 labels before downstream indexing
+- [x] All tests pass and ruff is clean
+- [x] The coverage report matches each label's TOC (plus Boxed Warning where one exists), or gaps are listed
+- [x] `T14` confirms the text/table split on 5 labels before downstream indexing
 
 ---
 
 ## Phase 2 — Thin end-to-end slice
 
-### - [ ] T5: Chroma index and drug-filtered dense retrieval
+### - [x] T5: Chroma index and drug-filtered dense retrieval
 
 **Description:** `build_index.py` runs parse → chunk → BGE embeddings and recreates the Chroma `labels` collection (cosine distance, our embeddings, full metadata). In `retrieve.py`, `match_drugs(question)` does dictionary matching with word boundaries, and `retrieve(question)` runs a Chroma query filtered by `where={"drug_id": {"$in": ...}}` and returns the top 8.
 
@@ -99,7 +99,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `src/prescribing_drug_llm/build_index.py`, `src/prescribing_drug_llm/retrieve.py`, `tests/test_retrieve.py`
 **Scope:** M
 
-### - [ ] T6: Answer pipeline
+### - [x] T6: Answer pipeline
 
 **Description:** `models.py` holds the Pydantic `AnswerModel` (the LLM output) and `AskResponse` (the API output). `generate.answer(question, *, client=None, retriever=None)` takes an injectable Gemini `client` and `retriever` (returning `(chunks, top_score | None)`), returning `drug_not_found` without calling the LLM when no drug matches and rejecting >2 matched in-corpus drugs. Otherwise it retrieves, calls Gemini with `response_json_schema` at temperature 0 using the grounded prompt (catching timeouts/429s/invalid JSON cleanly), runs `verify.py` (quote normalization, resolving `citation.page` within `page_start..page_end`, flagging, removing claims with no valid citation, falling back to `not_in_label` and stripping any non-empty `summary`/`claims`), attaches boxed-warning chunks and fills in label metadata.
 
@@ -113,7 +113,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `src/prescribing_drug_llm/models.py`, `src/prescribing_drug_llm/generate.py`, `src/prescribing_drug_llm/verify.py`, `tests/test_verify.py`
 **Scope:** M
 
-### - [ ] T7: FastAPI endpoints
+### - [x] T7: FastAPI endpoints
 
 **Description:** `api.py` exposes `POST /api/ask` (question of 1–500 characters, otherwise 422), `GET /api/drugs` and `GET /api/labels/{drug_id}/pages/{n}` (PNG via PyMuPDF `get_pixmap`, 404 for an unknown drug or a page out of range). Models and the index load once at startup. Questions are not logged.
 
@@ -127,7 +127,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `src/prescribing_drug_llm/api.py`, `tests/test_api.py`
 **Scope:** S
 
-### - [ ] T8: Minimal React UI
+### - [x] T8: Minimal React UI
 
 **Description:** Scaffold `web/` with Vite (React + TS) and proxy `/api` to `:8000`. `api.ts` mirrors `AskResponse` and calls the API. `App.tsx` has a question box, a status badge, the summary, a claims list with citation chips (`Eliquis §2.1 p.3`) that expand to show the quote, and the persistent disclaimer.
 
@@ -164,7 +164,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 ## Phase 3 — Measure, then improve
 
-### - [ ] T10: Eval harness with deterministic metrics
+### - [x] T10: Eval harness with deterministic metrics
 
 **Description:** `eval/run.py --system rag-dense|rag-hybrid|baseline --split dev|test` runs each question, records `top_rerank_score` (nullable before T12), and writes `eval/results/{split}-{system}.jsonl`. It caches in `eval/results/cache.jsonl` by `(system, config_version, question_id)`, so a rerun only redoes failures, and retries on 429 with backoff. The baseline is Gemini with no retrieval, using the SPEC prompt. `eval/report.py` computes status-based abstention, false abstention, section hit rate, dose exact match, boxed-warning surfacing and citation check (a): the quote is found on the cited page of the **raw PDF** (normalizing Markdown table pipes).
 
@@ -178,7 +178,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `eval/run.py`, `eval/report.py`, `tests/test_eval_metrics.py`
 **Scope:** M
 
-### - [ ] T11: LLM judge
+### - [x] T11: LLM judge
 
 **Description:** `eval/judge.py` holds the rubric prompts, temperature 0, JSON `{verdict, reason}`. The accuracy rubric is: answered, every key fact present, nothing contradicts the label. The support rubric asks whether the quote entails the claim. Wire the judge into `report.py` to produce answer accuracy and citation support as the SPEC defines them (a claim with no citation counts as unsupported). Cache judge results in `eval/results/judge_cache.jsonl` by `(judge_version, system, question_id)`.
 
@@ -192,7 +192,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `eval/judge.py`, `eval/report.py`
 **Scope:** S
 
-### - [ ] T12: Hybrid retrieval and confidence threshold
+### - [x] T12: Hybrid retrieval and confidence threshold
 
 **Description:** Add BM25 (rank-bm25 over `chunks.jsonl`, drug-filtered), reciprocal rank fusion with the dense results, the keyword → section boost, `CrossEncoder('BAAI/bge-reranker-base')` reranking to the top 8 with at least 2 per drug for pair questions, and `low_confidence` when the top rerank score falls below a threshold. Choose the threshold on dev to maximize abstention correctness without raising false abstention.
 
