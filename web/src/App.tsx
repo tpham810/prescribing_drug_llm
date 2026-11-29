@@ -1,8 +1,8 @@
-import { type SubmitEvent, useState } from 'react';
-import { type AskResponse, askQuestion, type Citation } from './api';
-import { AnswerCard } from './components/AnswerCard';
-import { BoxedWarning } from './components/BoxedWarning';
-import { LabelFooter } from './components/LabelFooter';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { askQuestion, type Citation } from './api';
+import { firstWarningTurns, followUp, type Turn } from './chat';
+import { ChatTurn } from './components/ChatTurn';
+import { Composer } from './components/Composer';
 import { PageViewer } from './components/PageViewer';
 import './App.css';
 
@@ -15,103 +15,137 @@ const EXAMPLE_QUESTIONS = [
 ];
 
 export function App() {
-  const [question, setQuestion] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [response, setResponse] = useState<AskResponse | null>(null);
-  const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
+  // The conversation lives in memory only: nothing is stored, and a reload clears it.
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState('');
+  const [selected, setSelected] = useState<Citation | null>(null);
+  const nextId = useRef(1);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
-  async function submitQuestion(text: string) {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    setLoading(true);
-    setError(null);
-    setActiveCitation(null);
+  const busy = turns.some((t) => !t.response && !t.error);
+  const last = turns.at(-1);
+  const lastState = last && `${last.id}:${Boolean(last.response)}:${Boolean(last.error)}`;
+
+  // Bring the newest question to the top, so its warnings and answer read downward from there.
+  useEffect(() => {
+    if (lastState) document.querySelector('.turn:last-of-type')?.scrollIntoView();
+  }, [lastState]);
+
+  // Keeps focus in the composer after a button disappears, without raising a touch keyboard.
+  function focusInput() {
+    if (matchMedia('(pointer: fine)').matches) inputRef.current?.focus({ preventScroll: true });
+  }
+
+  async function run(id: number, question: string) {
+    // A turn removed by "New chat" matches nothing, so its late reply is dropped.
+    const update = (turn: Turn) =>
+      setTurns((all) => all.map((t) => (t.id === id ? turn : t)));
+    update({ id, question });
+    focusInput();
     try {
-      const data = await askQuestion(trimmed);
-      setResponse(data);
+      update({ id, question, response: await askQuestion(question) });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unexpected error');
-    } finally {
-      setLoading(false);
+      update({ id, question, error: err instanceof Error ? err.message : 'Unexpected error' });
     }
   }
 
-  function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
-    e.preventDefault();
-    void submitQuestion(question);
+  function send(text: string) {
+    const question = text.trim();
+    if (!question || busy) return;
+    const id = nextId.current++;
+    setDraft('');
+    setTurns((all) => [...all, { id, question }]);
+    void run(id, question);
   }
 
-  function handleExampleClick(example: string) {
-    setQuestion(example);
-    void submitQuestion(example);
+  function newChat() {
+    setTurns([]);
+    setSelected(null);
+    setDraft('');
+    focusInput();
   }
+
+  // Stable, so the viewer's effect does not re-run (and steal focus) while the user types.
+  const closeViewer = useCallback(() => {
+    setSelected(null);
+    openerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const firstWarnings = firstWarningTurns(turns);
 
   return (
-    <div className="app-shell">
+    <div className={selected ? 'app has-viewer' : 'app'}>
       <header className="app-header">
-        <h1>FDA Label Prescribing Q&amp;A</h1>
-        <p className="app-subtitle">
-          Label-grounded answers with section, page, and verbatim quote citations.
-        </p>
+        <div className="app-header-column">
+          <h1>FDA Label Prescribing Q&amp;A</h1>
+          <button type="button" className="new-chat" disabled={!turns.length} onClick={newChat}>
+            New chat
+          </button>
+        </div>
       </header>
 
-      <main className="app-main">
-        <form className="ask-form" onSubmit={handleSubmit}>
-          <label htmlFor="question-input" className="sr-only">
-            Ask a prescribing question
-          </label>
-          <input
-            id="question-input"
-            type="text"
-            className="ask-input"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g., What is the apixaban dose for atrial fibrillation?"
-            maxLength={500}
-            disabled={loading}
+      <div className="chat">
+        <main className="thread">
+          {turns.length === 0 ? (
+            <section className="welcome">
+              <h2>Ask the drug label.</h2>
+              <p>Label-grounded answers with section, page, and verbatim quote citations.</p>
+              <p>Name a drug in your question. For a follow-up, you can reuse the last one in one click.</p>
+              <ul className="examples" aria-label="Example questions">
+                {EXAMPLE_QUESTIONS.map((example) => (
+                  <li key={example}>
+                    <button type="button" onClick={() => send(example)}>
+                      {example}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            turns.map((turn, index) => (
+              <ChatTurn
+                key={turn.id}
+                turn={turn}
+                firstWarnings={firstWarnings}
+                selected={selected}
+                busy={busy}
+                onSelectCitation={(citation, opener) => {
+                  openerRef.current = opener;
+                  setSelected(citation);
+                }}
+                onRetry={() => void run(turn.id, turn.question)}
+                followUp={
+                  turn === last && turn.response?.status === 'drug_not_found'
+                    ? followUp(turn.question, turns.slice(0, index))
+                    : null
+                }
+                onFollowUp={send}
+              />
+            ))
+          )}
+        </main>
+
+        <p className="sr-only" role="status">
+          {busy ? 'Searching the FDA label…' : last?.response ? 'Answer ready.' : ''}
+        </p>
+
+        <div className="dock">
+          <Composer
+            value={draft}
+            busy={busy}
+            inputRef={inputRef}
+            onChange={setDraft}
+            onSend={() => send(draft)}
           />
-          <button type="submit" className="ask-button" disabled={loading || !question.trim()}>
-            {loading ? 'Searching…' : 'Ask'}
-          </button>
-        </form>
+          <footer className="disclaimer">
+            Educational use only. Not medical advice. Answers come only from the FDA label shown. Do
+            not enter patient information.
+          </footer>
+        </div>
+      </div>
 
-        <fieldset className="example-chips">
-          <legend className="sr-only">Example questions</legend>
-          {EXAMPLE_QUESTIONS.map((ex) => (
-            <button
-              key={ex}
-              type="button"
-              className="example-chip"
-              disabled={loading}
-              onClick={() => handleExampleClick(ex)}
-            >
-              {ex}
-            </button>
-          ))}
-        </fieldset>
-
-        {error && (
-          <div className="error-banner" role="alert">
-            {error}
-          </div>
-        )}
-
-        {response && (
-          <>
-            <BoxedWarning warnings={response.boxed_warnings} />
-            <AnswerCard response={response} onSelectCitation={setActiveCitation} />
-            <LabelFooter labels={response.labels} />
-          </>
-        )}
-      </main>
-
-      <PageViewer citation={activeCitation} onClose={() => setActiveCitation(null)} />
-
-      <footer className="disclaimer-bar">
-        Educational use only. Not medical advice. Answers come only from the FDA label shown. Do
-        not enter patient information.
-      </footer>
+      {selected && <PageViewer citation={selected} onClose={closeViewer} />}
     </div>
   );
 }

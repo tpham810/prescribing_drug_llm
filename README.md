@@ -37,7 +37,7 @@ A label-grounded RAG application that answers natural-language questions about o
 ```bash
 uv run pytest
 uv run ruff check . && uv run ruff format --check .
-cd web && npm run build && npm run lint
+cd web && npm test && npm run build && npm run lint
 ```
 
 ## Evaluation

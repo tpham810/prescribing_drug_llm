@@ -1,23 +1,39 @@
-import type { BoxedWarningItem } from '../api';
+import { type BoxedWarningItem, drugName } from '../api';
+import { WarningIcon } from './Icons';
 
 interface BoxedWarningProps {
-  warnings: BoxedWarningItem[];
+  warning: BoxedWarningItem;
+  /** False once the conversation has already shown this drug's warning in full. */
+  full: boolean;
 }
 
-export function BoxedWarning({ warnings }: BoxedWarningProps) {
-  if (warnings.length === 0) return null;
+export function BoxedWarning({ warning, full }: BoxedWarningProps) {
+  const title = (
+    <>
+      <WarningIcon />
+      <span>
+        FDA boxed warning: {drugName(warning.drug_id)} (p.{warning.page})
+      </span>
+    </>
+  );
+  const text = <p className="boxed-warning-text">{warning.text}</p>;
+
+  if (!full) {
+    return (
+      <details className="boxed-warning">
+        <summary className="boxed-warning-heading">
+          {title}
+          <span className="boxed-warning-toggle" />
+        </summary>
+        {text}
+      </details>
+    );
+  }
 
   return (
-    <section className="boxed-warning-callout" aria-label="FDA Boxed Warnings">
-      {warnings.map((w) => (
-        <div key={w.drug_id} className="boxed-warning-item">
-          <h2 className="boxed-warning-heading">
-            <span aria-hidden="true">⚠ </span>
-            FDA BOXED WARNING — {w.drug_id.replace(/_/g, ' ').toUpperCase()} (p.{w.page})
-          </h2>
-          <p className="boxed-warning-text">{w.text}</p>
-        </div>
-      ))}
+    <section className="boxed-warning">
+      <h3 className="boxed-warning-heading">{title}</h3>
+      {text}
     </section>
   );
 }

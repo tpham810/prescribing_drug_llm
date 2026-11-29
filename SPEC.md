@@ -97,14 +97,16 @@ GET  /api/labels/{drug_id}/pages/{n}    → image/png (rendered with PyMuPDF, 1-
 
 Questions are not written to disk or logs (no query logging). Input validation: `question` must be 1–500 characters, otherwise 422.
 
-## UI (single page)
+## UI (single page, chat)
 
-- A question box with submit, plus an example-question chips row.
-- An answer card: a status badge, the summary, and the claims, each followed by its citation chips (`Eliquis §2.1 p.3`). Clicking a chip expands the quote and the rendered page image. A flagged citation shows a warning icon.
-- Boxed warnings are pinned above the answer in a distinct, accessible callout. Text conveys the meaning, not color alone.
-- A footer with each label's manufacturer, revision date and PDF link.
+- A chat thread with a docked composer (Enter sends, Shift+Enter adds a line). The empty state lists example questions.
+- The conversation is held in memory only. A reload or "New chat" clears it.
+- The API stays single-question. When the latest question returns `drug_not_found` after an earlier answer, the UI offers an "Ask this about …" button that sends it with the last drug(s) appended. Nothing is assumed without that press, because an unlisted drug looks the same as no drug.
+- Each answer shows a status badge and the claims, each followed by numbered sources (drug, section, page). Pressing a source shows the quote and the rendered page image: in a side panel on wide screens, in a dialog on narrow ones. A flagged citation is marked "Unverified".
+- Boxed warnings sit above the answer. The full text shows the first time a drug appears in the conversation; later answers show a red bar that expands. Text conveys the meaning, not color alone.
+- Each answer lists each label's manufacturer, revision date and PDF link.
 - A persistent disclaimer: "Educational use only. Not medical advice. Answers come only from the FDA label shown. Do not enter patient information."
-- Loading and error states. The UI is keyboard-usable.
+- Loading and error states, with retry. The UI is keyboard-usable.
 
 ## Commands
 
@@ -114,7 +116,7 @@ uv run python -m prescribing_drug_llm.download           # fetch PDFs from data/
 uv run python -m prescribing_drug_llm.build_index        # parse → chunk → embed → BM25
 uv run uvicorn prescribing_drug_llm.api:app --reload     # API on :8000
 cd web && npm install && npm run dev                     # UI on :5173 (proxies /api → :8000)
-cd web && npm run build && npm run lint                  # type-check + build + lint UI
+cd web && npm test && npm run build && npm run lint      # test, type-check, build and lint UI
 uv run pytest                                            # unit + integration tests (no network)
 uv run ruff check . && uv run ruff format --check .      # lint Python
 uv run python -m eval.run --system rag --split test      # run eval, writes eval/results/

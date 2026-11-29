@@ -20,5 +20,6 @@ data/processed/
 data/raw/
 
 # Frontend
+.impeccable/
 web/dist/
 web/node_modules/

@@ -1,4 +1,4 @@
-import type { LabelInfo } from '../api';
+import { drugName, type LabelInfo } from '../api';
 
 interface LabelFooterProps {
   labels: LabelInfo[];
@@ -18,11 +18,11 @@ export function LabelFooter({ labels }: LabelFooterProps) {
 
   return (
     <section className="label-footer" aria-label="Source Label Metadata">
-      <h2 className="label-footer-heading">Source FDA Labels</h2>
+      <h3 className="label-footer-heading">Source FDA Labels</h3>
       <ul className="label-footer-list">
         {labels.map((lbl) => (
-          <li key={lbl.drug_id} className="label-footer-item">
-            <strong>{lbl.drug_id.replace(/_/g, ' ')}</strong> — {lbl.manufacturer} (Revised{' '}
+          <li key={lbl.drug_id}>
+            <strong>{drugName(lbl.drug_id)}</strong> — {lbl.manufacturer} (Revised{' '}
             {lbl.label_revision_date}) ·{' '}
             {isSafeHttpsUrl(lbl.pdf_url) ? (
               <a href={lbl.pdf_url} target="_blank" rel="noopener noreferrer">

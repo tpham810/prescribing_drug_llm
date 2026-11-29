@@ -40,6 +40,10 @@ export interface AskResponse {
   labels: LabelInfo[];
 }
 
+export function drugName(drugId: string): string {
+  return drugId.replace(/_/g, ' ');
+}
+
 export async function askQuestion(question: string): Promise<AskResponse> {
   const res = await fetch('/api/ask', {
     method: 'POST',
