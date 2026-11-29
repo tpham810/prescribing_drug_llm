@@ -12,9 +12,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** Add the dependencies from SPEC Tech Stack (plus `python-dotenv` and `httpx` — Ask-first for non-SPEC deps) to `pyproject.toml` with a `[build-system]` (src layout, `uv`) and `[tool.pytest.ini_options] pythonpath = ["."]`, configure CPU-only `torch`, set up ruff and pytest, fix `.editorconfig` (`insert_final_newline = true` for Python, 2-space indent for `web/`), extend `.gitignore` with `data/raw/`, `data/processed/`, `data/index/`, `.env`, `web/node_modules/`, and `web/dist/` (keeping `data/drugs.csv` tracked), and add `.env.example`. Verify `node`/`npm` availability. Prove that the risky packages import on Python 3.14 and run a live `GEMINI_API_KEY` / `GEMINI_MODEL` / `response_json_schema` smoke check. If any package lacks 3.14 wheels, switch both `.python-version` and `pyproject.toml` (`requires-python`) to 3.12 (pre-approved) and note it in SPEC.
 
 **Acceptance criteria:**
-- [ ] `uv sync` succeeds, and `import chromadb, sentence_transformers, pymupdf, pdfplumber, rank_bm25, google.genai, fastapi` works
-- [ ] `BAAI/bge-base-en-v1.5` loads and embeds one string (768 dimensions)
-- [ ] `uv run pytest` runs (one placeholder test passes) and `ruff check` is clean
+- [x] `uv sync` succeeds, and `import chromadb, sentence_transformers, pymupdf, pdfplumber, rank_bm25, google.genai, fastapi` works
+- [x] `BAAI/bge-base-en-v1.5` loads and embeds one string (768 dimensions)
+- [x] `uv run pytest` runs (one placeholder test passes) and `ruff check` is clean
 
 **Verification:** `uv run python -c "…imports…; SentenceTransformer('BAAI/bge-base-en-v1.5').encode('x').shape"` → `(768,)`
 **Dependencies:** none
@@ -26,9 +26,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** Fill in `data/drugs.csv` for the 28 drugs in SPEC Corpus, using the innovator label from DailyMed: setid, PDF URL, manufacturer, revision date, SHA-256/pin, `high_risk`, display-cased names, and lowercased match keys/aliases (Ask-first if an innovator like Coumadin is unavailable). `download.py` fetches missing PDFs into `data/raw/{drug_id}.pdf`. Re-running it is idempotent, and a failed download returns a non-zero exit.
 
 **Acceptance criteria:**
-- [ ] 28 rows, all columns filled, `drug_id` unique, and generic and brand names lowercased and split with `|`
-- [ ] `download` fetches all 28, and a second run downloads nothing
-- [ ] Each PDF is checked by hand as PLR format (it has "HIGHLIGHTS OF PRESCRIBING INFORMATION" and numbered sections). A non-PLR label is flagged to the user (Ask first).
+- [x] 28 rows, all columns filled, `drug_id` unique, and generic and brand names lowercased and split with `|`
+- [x] `download` fetches all 28, and a second run downloads nothing
+- [x] Each PDF is checked by hand as PLR format (it has "HIGHLIGHTS OF PRESCRIBING INFORMATION" and numbered sections). A non-PLR label is flagged to the user (Ask first).
 
 **Verification:** `uv run python -m prescribing_drug_llm.download && ls data/raw | wc -l` → 28
 **Dependencies:** T1
@@ -40,9 +40,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** In `parse.py`, extract text page by page with PyMuPDF and split it into sections and subsections (`WARNING:` boxed warning stored with canonical `section_number = "BOXED WARNING"`, `H` Highlights, `1`…`17`, `2.1`, …), stopping before post-Section-17 appendices (Medication Guide / IFU). Each section records its page range. Commit one real label (apixaban) as a fixture, along with the list of sections expected in it.
 
 **Acceptance criteria:**
-- [ ] The fixture parses to exactly the expected section list, and each section has the correct start page
-- [ ] Highlights and the Table of Contents are not mistaken for body sections
-- [ ] A coverage report (`parse.report()`) checks detected sections against each label's own TOC (handling omitted sections like 9 or 15)
+- [x] The fixture parses to exactly the expected section list, and each section has the correct start page
+- [x] Highlights and the Table of Contents are not mistaken for body sections
+- [x] A coverage report (`parse.report()`) checks detected sections against each label's own TOC (handling omitted sections like 9 or 15)
 
 **Verification:** `uv run pytest tests/test_parse.py`; the coverage report over all 28 labels matches each label's TOC (fix or note any gaps at Checkpoint A)
 **Dependencies:** T2
@@ -54,9 +54,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** Extract tables with pdfplumber on each page, serialize them to Markdown, and assign them to the section that contains them. `chunk.py` splits sections into chunks of about 400 tokens with about 15% overlap inside a section, keeps each table as one chunk, and writes `data/processed/chunks.jsonl` with the metadata listed in SPEC.
 
 **Acceptance criteria:**
-- [ ] No chunk crosses a section boundary, and table chunks have `is_table=true` and are never split
-- [ ] Every chunk has `chunk_id, drug_id, section_number, section_title, page_start, page_end, is_table, label_revision_date`
-- [ ] Table text is not duplicated in the surrounding prose chunk
+- [x] No chunk crosses a section boundary, and table chunks have `is_table=true` and are never split
+- [x] Every chunk has `chunk_id, drug_id, section_number, section_title, page_start, page_end, is_table, label_revision_date`
+- [x] Table text is not duplicated in the surrounding prose chunk
 
 **Verification:** `uv run pytest tests/test_chunk.py`; spot-check 3 table chunks (Eliquis, Xarelto and Glucophage dosing) against the PDF
 **Dependencies:** T3
@@ -68,8 +68,8 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** For apixaban, rivaroxaban, metformin, simvastatin and insulin glargine, compare PyMuPDF and pdfplumber on (a) section headings detected out of the true count and (b) correct table cells in the renal or dosing tables, checked by hand against the PDF.
 
 **Acceptance criteria:**
-- [ ] `eval/results/parser_check.md` has a table per label for each parser, plus a one-paragraph conclusion
-- [ ] The conclusion either confirms the current split (PyMuPDF for text, pdfplumber for tables) or names the change
+- [x] `eval/results/parser_check.md` has a table per label for each parser, plus a one-paragraph conclusion
+- [x] The conclusion either confirms the current split (PyMuPDF for text, pdfplumber for tables) or names the change
 
 **Verification:** read the write-up before starting `T5`
 **Dependencies:** T4
@@ -90,9 +90,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** `build_index.py` runs parse → chunk → BGE embeddings and recreates the Chroma `labels` collection (cosine distance, our embeddings, full metadata). In `retrieve.py`, `match_drugs(question)` does dictionary matching with word boundaries, and `retrieve(question)` runs a Chroma query filtered by `where={"drug_id": {"$in": ...}}` and returns the top 8.
 
 **Acceptance criteria:**
-- [ ] `match_drugs` handles brand and generic names, any case, two drugs at once, and no match. Matches are on whole words, so "warfarin" is not found inside "warfarinization"
-- [ ] Retrieval returns chunks only from the matched drugs
-- [ ] Building the index twice leaves the same number of chunks (no duplicates)
+- [x] `match_drugs` handles brand and generic names, any case, two drugs at once, and no match. Matches are on whole words, so "warfarin" is not found inside "warfarinization"
+- [x] Retrieval returns chunks only from the matched drugs
+- [x] Building the index twice leaves the same number of chunks (no duplicates)
 
 **Verification:** `uv run pytest tests/test_retrieve.py` (uses an `EphemeralClient` with a few chunks); `uv run python -m prescribing_drug_llm.build_index` runs on all 28
 **Dependencies:** T14
@@ -104,9 +104,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** `models.py` holds the Pydantic `AnswerModel` (the LLM output) and `AskResponse` (the API output). `generate.answer(question, *, client=None, retriever=None)` takes an injectable Gemini `client` and `retriever` (returning `(chunks, top_score | None)`), returning `drug_not_found` without calling the LLM when no drug matches and rejecting >2 matched in-corpus drugs. Otherwise it retrieves, calls Gemini with `response_json_schema` at temperature 0 using the grounded prompt (catching timeouts/429s/invalid JSON cleanly), runs `verify.py` (quote normalization, resolving `citation.page` within `page_start..page_end`, flagging, removing claims with no valid citation, falling back to `not_in_label` and stripping any non-empty `summary`/`claims`), attaches boxed-warning chunks and fills in label metadata.
 
 **Acceptance criteria:**
-- [ ] A fabricated quote is flagged, a variant that differs only in whitespace or hyphenation passes, and a claim whose citations all fail is removed
-- [ ] A boxed warning is attached whenever a matched drug has one, whatever the LLM returned
-- [ ] With a stubbed client and retriever, status transitions match `answered | not_in_label | drug_not_found` (`low_confidence` is added in T12)
+- [x] A fabricated quote is flagged, a variant that differs only in whitespace or hyphenation passes, and a claim whose citations all fail is removed
+- [x] A boxed warning is attached whenever a matched drug has one, whatever the LLM returned
+- [x] With a stubbed client and retriever, status transitions match `answered | not_in_label | drug_not_found` (`low_confidence` is added in T12)
 
 **Verification:** `uv run pytest tests/test_verify.py`; one live call: `uv run python -c "from prescribing_drug_llm.generate import answer; print(answer('apixaban dose for AF?'))"` returns a cited answer
 **Dependencies:** T5
@@ -118,9 +118,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** `api.py` exposes `POST /api/ask` (question of 1–500 characters, otherwise 422), `GET /api/drugs` and `GET /api/labels/{drug_id}/pages/{n}` (PNG via PyMuPDF `get_pixmap`, 404 for an unknown drug or a page out of range). Models and the index load once at startup. Questions are not logged.
 
 **Acceptance criteria:**
-- [ ] Each endpoint returns the response shape in SPEC, and a bad input returns 422 or 404
-- [ ] No question text appears in Uvicorn or app logs (the access log shows only the path)
-- [ ] The integration test passes with the fixture index and a stubbed Gemini
+- [x] Each endpoint returns the response shape in SPEC, and a bad input returns 422 or 404
+- [x] No question text appears in Uvicorn or app logs (the access log shows only the path)
+- [x] The integration test passes with the fixture index and a stubbed Gemini
 
 **Verification:** `uv run pytest tests/test_api.py`; `curl -s localhost:8000/api/drugs | jq length` → 28
 **Dependencies:** T6
@@ -133,8 +133,8 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 **Acceptance criteria:**
 - [ ] Asking a question in the browser shows the answer and its citation chips; a chip expands to show the quote
-- [ ] The disclaimer is always visible
-- [ ] `npm run build && npm run lint` pass
+- [x] The disclaimer is always visible
+- [x] `npm run build && npm run lint` pass
 
 **Verification:** run the API and `npm run dev`, then ask the 3 Checkpoint B questions by hand
 **Dependencies:** T7
@@ -170,7 +170,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 **Acceptance criteria:**
 - [ ] `rag-dense` and `baseline` run on dev end to end (`rag-hybrid` added in T12), and a rerun makes no new API calls
-- [ ] Check (a) reads page text straight from the PDF, not from chunks
+- [x] Check (a) reads page text straight from the PDF, not from chunks
 - [ ] `summary.md` has an overall table plus a per-category breakdown for each system
 
 **Verification:** `uv run python -m eval.run --system rag-dense --split dev && uv run python -m eval.report`; unit tests for the metric functions on hand-made records
@@ -184,8 +184,8 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 **Acceptance criteria:**
 - [ ] `report.py` prints accuracy, citation support and abstention correctness against the 80 / 90 / 80 targets
-- [ ] The judge is checked on 4 hand-made cases (correct, missing key fact, contradicted, quote unrelated to claim) and gives the expected verdict on each
-- [ ] Per-item judge reasons are kept in the results file for human review
+- [x] The judge is checked on 4 hand-made cases (correct, missing key fact, contradicted, quote unrelated to claim) and gives the expected verdict on each
+- [x] Per-item judge reasons are kept in the results file for human review
 
 **Verification:** `uv run python -m eval.report --split dev` shows all three headline metrics
 **Dependencies:** T10
@@ -197,9 +197,9 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Description:** Add BM25 (rank-bm25 over `chunks.jsonl`, drug-filtered), reciprocal rank fusion with the dense results, the keyword → section boost, `CrossEncoder('BAAI/bge-reranker-base')` reranking to the top 8 with at least 2 per drug for pair questions, and `low_confidence` when the top rerank score falls below a threshold. Choose the threshold on dev to maximize abstention correctness without raising false abstention.
 
 **Acceptance criteria:**
-- [ ] Pair questions return chunks from both labels
+- [x] Pair questions return chunks from both labels
 - [ ] On dev, hybrid is ≥ dense-only on accuracy and citation support; both runs are kept in `eval/results/`
-- [ ] The threshold value is recorded in code, with a one-line comment naming the dev run that chose it
+- [x] The threshold value is recorded in code, with a one-line comment naming the dev run that chose it
 
 **Verification:** `uv run pytest tests/test_retrieve.py`; `eval.run --split dev` for both `rag-dense` and `rag-hybrid`, and `eval.report` compares them
 **Dependencies:** T11
@@ -221,7 +221,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Acceptance criteria:**
 - [ ] All 5 demo questions work through the UI, including the page image for a citation
 - [ ] The whole flow works with the keyboard alone (Tab, Enter, Esc closes the page view)
-- [ ] `npm run build && npm run lint` pass
+- [x] `npm run build && npm run lint` pass
 
 **Verification:** manual run of the demo script; Lighthouse accessibility ≥ 90 on the page
 **Dependencies:** T8

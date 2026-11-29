@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { askQuestion, type AskResponse, type Citation } from './api';
+import { type FormEvent, useState } from 'react';
+import { type AskResponse, askQuestion, type Citation } from './api';
 import { AnswerCard } from './components/AnswerCard';
 import { BoxedWarning } from './components/BoxedWarning';
 import { LabelFooter } from './components/LabelFooter';
