@@ -63,6 +63,22 @@ def _load_label_metadata(csv_path: Path = DEFAULT_CSV) -> dict[str, LabelInfo]:
     return meta
 
 
+def load_boxed_warnings_map(chunks: list[Chunk]) -> dict[str, BoxedWarningItem]:
+    """Build a mapping of drug_id -> BoxedWarningItem from preloaded chunks."""
+    by_drug: dict[str, list[Chunk]] = {}
+    for c in chunks:
+        if c.section_number == "BOXED WARNING":
+            by_drug.setdefault(c.drug_id, []).append(c)
+    return {
+        drug_id: BoxedWarningItem(
+            drug_id=drug_id,
+            text="\n".join(c.text for c in bw_chunks),
+            page=bw_chunks[0].page_start,
+        )
+        for drug_id, bw_chunks in by_drug.items()
+    }
+
+
 def _load_boxed_warnings(
     drug_ids: list[str],
     chunks_path: Path = DEFAULT_CHUNKS_PATH,
@@ -151,31 +167,37 @@ def answer(
     *,
     client: Any = None,
     retriever: Callable[[str], tuple[list[Chunk], float | None]] | None = None,
+    matched_retriever: Callable[[str, list[str]], tuple[list[Chunk], float | None]] | None = None,
+    drug_aliases: list[tuple[str, list[str]]] | None = None,
+    label_meta: dict[str, LabelInfo] | None = None,
+    boxed_warnings_by_drug: dict[str, BoxedWarningItem] | None = None,
     csv_path: Path = DEFAULT_CSV,
     raw_dir: Path = DEFAULT_RAW_DIR,
     chunks_path: Path = DEFAULT_CHUNKS_PATH,
     boxed_warnings_override: list[BoxedWarningItem] | None = None,
 ) -> AskResponse:
     """Run the full RAG pipeline: drug match -> retrieve -> generate -> verify."""
-    matched = match_drugs(question, csv_path=csv_path)
+    matched = match_drugs(question, drug_aliases=drug_aliases, csv_path=csv_path)
     if not matched:
         return AskResponse(status="drug_not_found")
     if len(matched) > 2:
         raise ValueError(f"Questions may reference at most 2 drugs (matched {len(matched)}).")
 
-    label_meta = _load_label_metadata(csv_path)
-    labels = [label_meta[d] for d in matched if d in label_meta]
-    boxed = (
-        boxed_warnings_override
-        if boxed_warnings_override is not None
-        else _load_boxed_warnings(matched, chunks_path=chunks_path)
-    )
+    resolved_meta = label_meta if label_meta is not None else _load_label_metadata(csv_path)
+    labels = [resolved_meta[d] for d in matched if d in resolved_meta]
+    if boxed_warnings_override is not None:
+        boxed = boxed_warnings_override
+    elif boxed_warnings_by_drug is not None:
+        boxed = [boxed_warnings_by_drug[d] for d in matched if d in boxed_warnings_by_drug]
+    else:
+        boxed = _load_boxed_warnings(matched, chunks_path=chunks_path)
 
-    chunks, top_score = (
-        retriever(question)
-        if retriever is not None
-        else retrieve(question, matched_drugs=matched, mode="hybrid")
-    )
+    if matched_retriever is not None:
+        chunks, top_score = matched_retriever(question, matched)
+    elif retriever is not None:
+        chunks, top_score = retriever(question)
+    else:
+        chunks, top_score = retrieve(question, matched_drugs=matched, mode="hybrid")
     if top_score is not None and top_score < CONFIDENCE_THRESHOLD:
         return AskResponse(
             status="low_confidence",

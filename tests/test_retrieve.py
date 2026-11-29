@@ -7,7 +7,7 @@ import numpy as np
 
 from prescribing_drug_llm.build_index import COLLECTION_NAME, index_chunks
 from prescribing_drug_llm.chunk import Chunk
-from prescribing_drug_llm.retrieve import match_drugs, retrieve
+from prescribing_drug_llm.retrieve import build_bm25_by_drug, match_drugs, retrieve
 
 
 class _StubEmbedder:
@@ -180,3 +180,62 @@ def test_rebuilding_index_leaves_no_duplicates() -> None:
 
     collection = client.get_collection(name=COLLECTION_NAME)
     assert collection.count() == len(chunks)
+
+
+def test_hybrid_search_uses_prebuilt_bm25_by_drug() -> None:
+    """Hybrid search works with prebuilt per-drug BM25 indexes and all_chunks=None."""
+    chunks = _sample_chunks() + [
+        Chunk(
+            chunk_id="clopidogrel-5.1-001",
+            drug_id="clopidogrel",
+            section_number="5.1",
+            section_title="Diminished Antiplatelet Activity",
+            page_start=6,
+            page_end=6,
+            is_table=False,
+            label_revision_date="2025-06",
+            text="Concomitant use of omeprazole reduces clopidogrel active metabolite.",
+        ),
+        Chunk(
+            chunk_id="omeprazole-7.1-001",
+            drug_id="omeprazole",
+            section_number="7.1",
+            section_title="Clopidogrel Interaction",
+            page_start=12,
+            page_end=12,
+            is_table=False,
+            label_revision_date="2024-03",
+            text="Avoid concomitant use of Prilosec with clopidogrel.",
+        ),
+        Chunk(
+            chunk_id="omeprazole-12.3-001",
+            drug_id="omeprazole",
+            section_number="12.3",
+            section_title="Pharmacokinetics",
+            page_start=18,
+            page_end=18,
+            is_table=False,
+            label_revision_date="2024-03",
+            text="Omeprazole inhibits CYP2C19 metabolism of clopidogrel.",
+        ),
+    ]
+    client = chromadb.EphemeralClient()
+    embedder = _StubEmbedder()
+    index_chunks(chunks, client=client, embedder=embedder)
+    collection = client.get_collection(name=COLLECTION_NAME)
+    bm25_by_drug = build_bm25_by_drug(chunks)
+
+    got, top_score = retrieve(
+        "Can clopidogrel be taken with omeprazole?",
+        collection=collection,
+        embedder=embedder,
+        reranker=_StubReranker(),
+        all_chunks=None,
+        bm25_by_drug=bm25_by_drug,
+        mode="hybrid",
+        top_k=4,
+    )
+    assert top_score is not None
+    drug_ids = [c.drug_id for c in got]
+    assert drug_ids.count("clopidogrel") >= 2
+    assert drug_ids.count("omeprazole") >= 2

@@ -113,18 +113,51 @@ def _boosted_sections(question: str) -> set[str]:
     return boosted
 
 
+def build_bm25_by_drug(chunks: list[Chunk]) -> dict[str, tuple[list[Chunk], BM25Okapi]]:
+    """Build per-drug BM25Okapi indexes once at startup."""
+    by_drug: dict[str, list[Chunk]] = {}
+    for chunk in chunks:
+        by_drug.setdefault(chunk.drug_id, []).append(chunk)
+    return {
+        drug_id: (drug_chunks, BM25Okapi([_tokenize(c.text) for c in drug_chunks]))
+        for drug_id, drug_chunks in by_drug.items()
+    }
+
+
 def _bm25_search(
     question: str,
-    chunks: list[Chunk],
+    chunks: list[Chunk] | None,
     matched_drugs: list[str],
     top_n: int = 30,
+    bm25_by_drug: dict[str, tuple[list[Chunk], BM25Okapi]] | None = None,
 ) -> list[Chunk]:
     """Run drug-filtered BM25 over chunks and return the top_n candidates."""
+    q_tokens = _tokenize(question)
+    if bm25_by_drug is not None:
+        if not q_tokens:
+            fallback: list[Chunk] = []
+            for drug_id in matched_drugs:
+                drug_chunks, _ = bm25_by_drug.get(drug_id, ([], None))
+                fallback.extend(drug_chunks)
+            return fallback[:top_n]
+
+        scored_pairs: list[tuple[Chunk, float]] = []
+        for drug_id in matched_drugs:
+            entry = bm25_by_drug.get(drug_id)
+            if entry is None:
+                continue
+            drug_chunks, bm25 = entry
+            scores = bm25.get_scores(q_tokens)
+            scored_pairs.extend(
+                (chunk, float(score)) for chunk, score in zip(drug_chunks, scores, strict=True)
+            )
+        scored_pairs.sort(key=lambda x: x[1], reverse=True)
+        return [c for c, _ in scored_pairs[:top_n]]
+
     wanted = set(matched_drugs)
-    candidates = [c for c in chunks if c.drug_id in wanted]
+    candidates = [c for c in (chunks or []) if c.drug_id in wanted]
     if not candidates:
         return []
-    q_tokens = _tokenize(question)
     if not q_tokens:
         return candidates[:top_n]
     corpus_tokens = [_tokenize(c.text) for c in candidates]
@@ -175,6 +208,8 @@ def retrieve(
     embedder: Any = None,
     reranker: Any = None,
     all_chunks: list[Chunk] | None = None,
+    bm25_by_drug: dict[str, tuple[list[Chunk], BM25Okapi]] | None = None,
+    drug_aliases: list[tuple[str, list[str]]] | None = None,
     mode: str = "dense",
     csv_path: Path = DEFAULT_CSV,
     chroma_dir: Path = DEFAULT_CHROMA_DIR,
@@ -183,7 +218,7 @@ def retrieve(
 ) -> tuple[list[Chunk], float | None]:
     """Retrieve top_k chunks filtered to matched drugs (dense or hybrid+rerank)."""
     if matched_drugs is None:
-        matched_drugs = match_drugs(question, csv_path=csv_path)
+        matched_drugs = match_drugs(question, drug_aliases=drug_aliases, csv_path=csv_path)
     if not matched_drugs:
         return [], None
 
@@ -210,9 +245,15 @@ def retrieve(
     if mode != "hybrid":
         return dense_chunks[:top_k], None
 
-    if all_chunks is None:
+    if bm25_by_drug is None and all_chunks is None:
         all_chunks = load_chunks(chunks_path)
-    bm25_chunks = _bm25_search(question, all_chunks, matched_drugs, top_n=30)
+    bm25_chunks = _bm25_search(
+        question,
+        all_chunks,
+        matched_drugs,
+        top_n=30,
+        bm25_by_drug=bm25_by_drug,
+    )
 
     rrf_scores: dict[str, float] = {}
     by_id: dict[str, Chunk] = {}

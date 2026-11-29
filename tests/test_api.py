@@ -207,3 +207,48 @@ def test_ask_rejects_more_than_two_drugs_with_422(tmp_path: Path) -> None:
             json={"question": "Compare apixaban, warfarin, and lisinopril"},
         )
         assert resp.status_code == 422
+
+
+def test_ask_serves_from_preloaded_state_without_rereading_disk(tmp_path: Path) -> None:
+    """POST /api/ask uses preloaded drug metadata and boxed warnings from lifespan."""
+    tmp_csv = tmp_path / "drugs.csv"
+    tmp_csv.write_text(Path("data/drugs.csv").read_text(encoding="utf-8"), encoding="utf-8")
+
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    sec21 = next(c for c in chunks if c.section_number == "2.1")
+    quote = " ".join(sec21.text.split()[:8])
+    payload = AnswerModel(
+        status="answered",
+        summary="",
+        claims=[
+            LLMClaim(
+                text="See Section 2.1.",
+                citations=[LLMCitation(chunk_id=sec21.chunk_id, quote=quote)],
+            )
+        ],
+    )
+
+    app = create_app(
+        retriever=lambda q: ([sec21], None),
+        gemini_client=_StubGeminiClient(payload),
+        csv_path=tmp_csv,
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+    )
+    with TestClient(app) as client:
+        tmp_csv.unlink()
+        chunks_path.unlink()
+        resp = client.post("/api/ask", json={"question": "What is the apixaban dose?"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "answered"
+        assert len(body["boxed_warnings"]) == 1
+        assert len(body["labels"]) == 1
