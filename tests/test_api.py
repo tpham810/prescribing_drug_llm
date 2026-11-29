@@ -137,3 +137,73 @@ def test_label_page_png_and_404s(tmp_path: Path) -> None:
         assert client.get("/api/labels/unknown_drug/pages/1").status_code == 404
         assert client.get("/api/labels/apixaban/pages/0").status_code == 404
         assert client.get("/api/labels/apixaban/pages/999").status_code == 404
+
+
+class _FailingModels:
+    def generate_content(self, **kwargs: object) -> object:
+        raise RuntimeError("INTERNAL_SECRET_UPSTREAM_DETAIL")
+
+
+class _FailingGeminiClient:
+    def __init__(self) -> None:
+        self.models = _FailingModels()
+
+
+def test_api_responses_include_security_headers(tmp_path: Path) -> None:
+    """All API responses include standard security headers."""
+    expected_headers = {
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+        "referrer-policy": "no-referrer",
+        "content-security-policy": "default-src 'none'",
+    }
+    with _build_fixture_app(tmp_path, AnswerModel(status="not_in_label")) as client:
+        for resp in (
+            client.get("/api/drugs"),
+            client.post("/api/ask", json={"question": "What is the ibuprofen dose?"}),
+            client.get("/api/labels/apixaban/pages/1"),
+        ):
+            for header, value in expected_headers.items():
+                assert resp.headers.get(header) == value
+
+
+def test_ask_sanitizes_gemini_error_on_503_and_does_not_log_question(
+    tmp_path: Path,
+    caplog: object,
+) -> None:
+    """POST /api/ask returns generic 503 detail on Gemini failure without leaking internals."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    app = create_app(
+        retriever=lambda q: (chunks[:1], None),
+        gemini_client=_FailingGeminiClient(),
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+    )
+    with TestClient(app) as client:
+        with caplog.at_level(logging.DEBUG):  # type: ignore[attr-defined]
+            resp = client.post("/api/ask", json={"question": "apixaban unique_503_sentinel?"})
+        assert resp.status_code == 503
+        assert "INTERNAL_SECRET_UPSTREAM_DETAIL" not in resp.text
+        assert (
+            resp.json()["detail"]
+            == "Answer generation is temporarily unavailable. Please try again."
+        )
+        assert "unique_503_sentinel" not in caplog.text  # type: ignore[attr-defined]
+
+
+def test_ask_rejects_more_than_two_drugs_with_422(tmp_path: Path) -> None:
+    """POST /api/ask returns 422 when more than 2 drugs are matched."""
+    with _build_fixture_app(tmp_path, AnswerModel(status="not_in_label")) as client:
+        resp = client.post(
+            "/api/ask",
+            json={"question": "Compare apixaban, warfarin, and lisinopril"},
+        )
+        assert resp.status_code == 422

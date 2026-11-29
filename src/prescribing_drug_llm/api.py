@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import csv
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import chromadb
 import pymupdf
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from prescribing_drug_llm.build_index import (
@@ -22,6 +23,8 @@ from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_CSV, DEFAULT
 from prescribing_drug_llm.generate import GeminiCallError, answer
 from prescribing_drug_llm.models import AskResponse
 from prescribing_drug_llm.retrieve import get_reranker, load_chunks, match_drugs, retrieve
+
+logger = logging.getLogger(__name__)
 
 
 class AskRequest(BaseModel):
@@ -99,6 +102,18 @@ def create_app(
 
     application = FastAPI(title="Prescribing Drug LLM", lifespan=lifespan)
 
+    @application.middleware("http")
+    async def add_security_headers(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        return response
+
     @application.get("/api/drugs", response_model=list[DrugSummary])
     def get_drugs() -> list[DrugSummary]:
         return application.state.drugs
@@ -118,7 +133,11 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except GeminiCallError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            logger.error("Gemini generation failed: %s", type(exc.__cause__ or exc).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail="Answer generation is temporarily unavailable. Please try again.",
+            ) from exc
 
     @application.get("/api/labels/{drug_id}/pages/{page_num}")
     def get_label_page(drug_id: str, page_num: int) -> Response:
