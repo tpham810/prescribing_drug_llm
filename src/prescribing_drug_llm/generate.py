@@ -9,23 +9,29 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
 from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_CSV, DEFAULT_RAW_DIR, Chunk
 from prescribing_drug_llm.models import (
+    DEFAULT_MODEL_CHOICE,
     AnswerModel,
     AskResponse,
     BoxedWarningItem,
     LabelInfo,
+    ModelChoice,
 )
 from prescribing_drug_llm.retrieve import match_drugs, retrieve
 from prescribing_drug_llm.verify import verify_claims
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MAX_OUTPUT_TOKENS = 1024
 DEFAULT_GEMINI_TIMEOUT_MS = 30_000
+DEFAULT_GROQ_TIMEOUT_S = 30.0
 CONFIDENCE_THRESHOLD = -2.0  # Initial threshold pending dev-split tuning (T12)
 
 _SYSTEM_PROMPT = (
@@ -44,8 +50,16 @@ _SYSTEM_PROMPT = (
 )
 
 
-class GeminiCallError(RuntimeError):
+class LLMCallError(RuntimeError):
+    """Raised when an LLM API call fails, times out, or returns invalid JSON."""
+
+
+class GeminiCallError(LLMCallError):
     """Raised when the Gemini API call fails, times out, or returns invalid JSON."""
+
+
+class GroqCallError(LLMCallError):
+    """Raised when the Groq API call fails, times out, or returns invalid JSON."""
 
 
 def _load_label_metadata(csv_path: Path = DEFAULT_CSV) -> dict[str, LabelInfo]:
@@ -162,10 +176,82 @@ def _call_gemini(
         raise GeminiCallError(f"Gemini generation failed: {exc}") from exc
 
 
+def _strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a Pydantic JSON schema compatible with Groq strict mode."""
+
+    def _transform(node: Any) -> Any:
+        if isinstance(node, dict):
+            updated = {k: _transform(v) for k, v in node.items()}
+            if updated.get("type") == "object" and isinstance(updated.get("properties"), dict):
+                updated["additionalProperties"] = False
+                updated["required"] = list(updated["properties"].keys())
+            return updated
+        if isinstance(node, list):
+            return [_transform(item) for item in node]
+        return node
+
+    return _transform(schema)
+
+
+def _call_groq(
+    question: str,
+    chunks: list[Chunk],
+    client: httpx.Client | None = None,
+    model: str | None = None,
+) -> AnswerModel:
+    """Call Groq chat completions (Qwen 3.8) with strict structured JSON output."""
+    load_dotenv()
+    model_name = model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+    prompt = _format_chunks_prompt(question, chunks)
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.0,
+        "max_completion_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "answer_model",
+                "strict": True,
+                "schema": _strict_json_schema(AnswerModel.model_json_schema()),
+            },
+        },
+    }
+
+    owns_client = client is None
+    if client is None:
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise GroqCallError("GROQ_API_KEY is not set")
+        client = httpx.Client(
+            timeout=DEFAULT_GROQ_TIMEOUT_S,
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+
+    try:
+        response = client.post(GROQ_API_URL, json=payload)
+        response.raise_for_status()
+        data = response.json()
+        raw_text = data["choices"][0]["message"]["content"] or ""
+        return AnswerModel.model_validate_json(raw_text)
+    except GroqCallError:
+        raise
+    except Exception as exc:
+        raise GroqCallError(f"Groq generation failed: {exc}") from exc
+    finally:
+        if owns_client:
+            client.close()
+
+
 def answer(
     question: str,
     *,
+    model: ModelChoice = DEFAULT_MODEL_CHOICE,
     client: Any = None,
+    groq_client: httpx.Client | None = None,
     retriever: Callable[[str], tuple[list[Chunk], float | None]] | None = None,
     matched_retriever: Callable[[str, list[str]], tuple[list[Chunk], float | None]] | None = None,
     drug_aliases: list[tuple[str, list[str]]] | None = None,
@@ -177,6 +263,9 @@ def answer(
     boxed_warnings_override: list[BoxedWarningItem] | None = None,
 ) -> AskResponse:
     """Run the full RAG pipeline: drug match -> retrieve -> generate -> verify."""
+    if model not in ("qwen", "gemini"):
+        raise ValueError(f"Unsupported model: {model}")
+
     matched = match_drugs(question, drug_aliases=drug_aliases, csv_path=csv_path)
     if not matched:
         return AskResponse(status="drug_not_found")
@@ -211,7 +300,10 @@ def answer(
             labels=labels,
         )
 
-    llm_out = _call_gemini(question, chunks, client=client)
+    if model == "qwen":
+        llm_out = _call_groq(question, chunks, client=groq_client)
+    else:
+        llm_out = _call_gemini(question, chunks, client=client)
     if llm_out.status == "not_in_label":
         return AskResponse(
             status="not_in_label",

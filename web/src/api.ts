@@ -4,6 +4,15 @@ export type AskStatus =
   | 'drug_not_found'
   | 'low_confidence';
 
+export type ModelChoice = 'qwen' | 'gemini';
+
+export const DEFAULT_MODEL: ModelChoice = 'qwen';
+
+export const MODEL_OPTIONS: readonly { value: ModelChoice; label: string }[] = [
+  { value: 'qwen', label: 'Qwen 3.8' },
+  { value: 'gemini', label: 'Gemini' },
+];
+
 export interface Citation {
   chunk_id: string;
   drug_id: string;
@@ -44,11 +53,14 @@ export function drugName(drugId: string): string {
   return drugId.replace(/_/g, ' ');
 }
 
-export async function askQuestion(question: string): Promise<AskResponse> {
+export async function askQuestion(
+  question: string,
+  model: ModelChoice = DEFAULT_MODEL,
+): Promise<AskResponse> {
   const res = await fetch('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, model }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

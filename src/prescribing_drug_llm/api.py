@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
+import os
+import threading
+import time
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import chromadb
+import httpx
 import pymupdf
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
@@ -20,8 +27,13 @@ from prescribing_drug_llm.build_index import (
     get_embedder,
 )
 from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_CSV, DEFAULT_RAW_DIR, Chunk
-from prescribing_drug_llm.generate import GeminiCallError, answer, load_boxed_warnings_map
-from prescribing_drug_llm.models import AskResponse, LabelInfo
+from prescribing_drug_llm.generate import (
+    DEFAULT_GROQ_TIMEOUT_S,
+    LLMCallError,
+    answer,
+    load_boxed_warnings_map,
+)
+from prescribing_drug_llm.models import DEFAULT_MODEL_CHOICE, AskResponse, LabelInfo, ModelChoice
 from prescribing_drug_llm.retrieve import (
     build_bm25_by_drug,
     get_reranker,
@@ -32,11 +44,54 @@ from prescribing_drug_llm.retrieve import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_ASK_RATE_LIMIT = 30
+DEFAULT_PAGE_RATE_LIMIT = 60
+DEFAULT_RATE_LIMIT_WINDOW_S = 60.0
+
+
+class _SlidingWindowLimiter:
+    """Thread-safe in-memory sliding-window rate limiter (single-process)."""
+
+    def __init__(self, limit: int, window_s: float) -> None:
+        self._limit = limit
+        self._window_s = window_s
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> int | None:
+        """Record a hit for key, or return Retry-After seconds when over limit."""
+        if self._limit <= 0 or self._window_s <= 0:
+            return None
+        now = time.monotonic()
+        cutoff = now - self._window_s
+        with self._lock:
+            bucket = self._hits[key]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self._limit:
+                retry_after = max(1, math.ceil(bucket[0] + self._window_s - now))
+                return retry_after
+            bucket.append(now)
+            return None
+
+
+def _enforce_rate_limit(limiter: _SlidingWindowLimiter, request: Request) -> None:
+    """Raise HTTP 429 with Retry-After when the caller exceeds the rate limit."""
+    client_key = request.client.host if request.client else "unknown"
+    retry_after = limiter.check(client_key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
 
 class AskRequest(BaseModel):
     """Request body for POST /api/ask."""
 
     question: str = Field(..., min_length=1, max_length=500)
+    model: ModelChoice = DEFAULT_MODEL_CHOICE
 
 
 class DrugSummary(BaseModel):
@@ -70,10 +125,14 @@ def create_app(
     *,
     retriever: Callable[[str], tuple[list[Chunk], float | None]] | None = None,
     gemini_client: Any = None,
+    groq_client: httpx.Client | None = None,
     csv_path: Path = DEFAULT_CSV,
     raw_dir: Path = DEFAULT_RAW_DIR,
     chunks_path: Path = DEFAULT_CHUNKS_PATH,
     chroma_dir: Path = DEFAULT_CHROMA_DIR,
+    ask_rate_limit: int = DEFAULT_ASK_RATE_LIMIT,
+    page_rate_limit: int = DEFAULT_PAGE_RATE_LIMIT,
+    rate_limit_window_s: float = DEFAULT_RATE_LIMIT_WINDOW_S,
 ) -> FastAPI:
     """Create the FastAPI app with optional injected dependencies for testing."""
 
@@ -117,9 +176,28 @@ def create_app(
         else:
             app_instance.state.retriever = retriever
             app_instance.state.matched_retriever = None
-        yield
+
+        owned_groq_client: httpx.Client | None = None
+        if groq_client is not None:
+            app_instance.state.groq_client = groq_client
+        else:
+            load_dotenv()
+            groq_api_key = os.getenv("GROQ_API_KEY")
+            if groq_api_key:
+                owned_groq_client = httpx.Client(
+                    timeout=DEFAULT_GROQ_TIMEOUT_S,
+                    headers={"Authorization": f"Bearer {groq_api_key}"},
+                )
+            app_instance.state.groq_client = owned_groq_client
+        try:
+            yield
+        finally:
+            if owned_groq_client is not None:
+                owned_groq_client.close()
 
     application = FastAPI(title="Prescribing Drug LLM", lifespan=lifespan)
+    ask_limiter = _SlidingWindowLimiter(ask_rate_limit, rate_limit_window_s)
+    page_limiter = _SlidingWindowLimiter(page_rate_limit, rate_limit_window_s)
 
     @application.middleware("http")
     async def add_security_headers(
@@ -138,12 +216,15 @@ def create_app(
         return application.state.drugs
 
     @application.post("/api/ask", response_model=AskResponse)
-    def post_ask(req: AskRequest) -> AskResponse:
+    def post_ask(req: AskRequest, request: Request) -> AskResponse:
         # Never log req.question.
+        _enforce_rate_limit(ask_limiter, request)
         try:
             return answer(
                 req.question,
+                model=req.model,
                 client=gemini_client,
+                groq_client=application.state.groq_client,
                 retriever=application.state.retriever,
                 matched_retriever=application.state.matched_retriever,
                 drug_aliases=application.state.drug_aliases,
@@ -155,15 +236,20 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except GeminiCallError as exc:
-            logger.error("Gemini generation failed: %s", type(exc.__cause__ or exc).__name__)
+        except LLMCallError as exc:
+            logger.error(
+                "LLM generation failed (%s): %s",
+                req.model,
+                type(exc.__cause__ or exc).__name__,
+            )
             raise HTTPException(
                 status_code=503,
                 detail="Answer generation is temporarily unavailable. Please try again.",
             ) from exc
 
     @application.get("/api/labels/{drug_id}/pages/{page_num}")
-    def get_label_page(drug_id: str, page_num: int) -> Response:
+    def get_label_page(drug_id: str, page_num: int, request: Request) -> Response:
+        _enforce_rate_limit(page_limiter, request)
         if drug_id not in application.state.drug_ids:
             raise HTTPException(status_code=404, detail="Unknown drug_id")
         pdf_path = raw_dir / f"{drug_id}.pdf"

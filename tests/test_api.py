@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import chromadb
+import httpx
 from fastapi.testclient import TestClient
 
 from prescribing_drug_llm.api import create_app
@@ -33,7 +34,41 @@ class _StubGeminiClient:
         self.models = _StubModels(payload)
 
 
-def _build_fixture_app(tmp_path: Path, payload: AnswerModel) -> TestClient:
+def _make_stub_groq_client(
+    payload: AnswerModel,
+    *,
+    calls: list[httpx.Request] | None = None,
+    error_message: str | None = None,
+) -> httpx.Client:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request)
+        if error_message is not None:
+            raise RuntimeError(error_message)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": payload.model_dump_json(),
+                        }
+                    }
+                ]
+            },
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(_handler))
+
+
+def _build_fixture_app(
+    tmp_path: Path,
+    payload: AnswerModel,
+    *,
+    gemini_client: object | None = None,
+    groq_client: httpx.Client | None = None,
+) -> TestClient:
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
@@ -59,7 +94,8 @@ def _build_fixture_app(tmp_path: Path, payload: AnswerModel) -> TestClient:
 
     app = create_app(
         retriever=_fixture_retriever,
-        gemini_client=_StubGeminiClient(payload),
+        gemini_client=gemini_client if gemini_client is not None else _StubGeminiClient(payload),
+        groq_client=groq_client if groq_client is not None else _make_stub_groq_client(payload),
         raw_dir=raw_dir,
         chunks_path=chunks_path,
     )
@@ -189,7 +225,10 @@ def test_ask_sanitizes_gemini_error_on_503_and_does_not_log_question(
     )
     with TestClient(app) as client:
         with caplog.at_level(logging.DEBUG):  # type: ignore[attr-defined]
-            resp = client.post("/api/ask", json={"question": "apixaban unique_503_sentinel?"})
+            resp = client.post(
+                "/api/ask",
+                json={"question": "apixaban unique_503_sentinel?", "model": "gemini"},
+            )
         assert resp.status_code == 503
         assert "INTERNAL_SECRET_UPSTREAM_DETAIL" not in resp.text
         assert (
@@ -239,6 +278,7 @@ def test_ask_serves_from_preloaded_state_without_rereading_disk(tmp_path: Path) 
     app = create_app(
         retriever=lambda q: ([sec21], None),
         gemini_client=_StubGeminiClient(payload),
+        groq_client=_make_stub_groq_client(payload),
         csv_path=tmp_csv,
         raw_dir=raw_dir,
         chunks_path=chunks_path,
@@ -252,3 +292,186 @@ def test_ask_serves_from_preloaded_state_without_rereading_disk(tmp_path: Path) 
         assert body["status"] == "answered"
         assert len(body["boxed_warnings"]) == 1
         assert len(body["labels"]) == 1
+
+
+def test_ask_defaults_to_qwen_and_allows_selecting_gemini(tmp_path: Path) -> None:
+    """POST /api/ask uses Qwen/Groq by default, supports gemini, and rejects unknown models."""
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    sec21 = next(c for c in chunks if c.section_number == "2.1")
+    quote = " ".join(sec21.text.split()[:8])
+    payload = AnswerModel(
+        status="answered",
+        summary="",
+        claims=[
+            LLMClaim(
+                text="See Section 2.1.",
+                citations=[LLMCitation(chunk_id=sec21.chunk_id, quote=quote)],
+            )
+        ],
+    )
+
+    groq_calls: list[httpx.Request] = []
+    gemini_calls: list[dict[str, object]] = []
+
+    class _CountingGeminiClient:
+        def __init__(self) -> None:
+            self.models = self
+
+        def generate_content(self, **kwargs: object) -> SimpleNamespace:
+            gemini_calls.append(kwargs)
+            return SimpleNamespace(text=payload.model_dump_json())
+
+    with _build_fixture_app(
+        tmp_path,
+        payload,
+        gemini_client=_CountingGeminiClient(),
+        groq_client=_make_stub_groq_client(payload, calls=groq_calls),
+    ) as client:
+        default_resp = client.post("/api/ask", json={"question": "What is the apixaban dose?"})
+        assert default_resp.status_code == 200
+        assert default_resp.json()["status"] == "answered"
+        assert len(groq_calls) == 1
+        assert len(gemini_calls) == 0
+
+        gemini_resp = client.post(
+            "/api/ask",
+            json={"question": "What is the apixaban dose?", "model": "gemini"},
+        )
+        assert gemini_resp.status_code == 200
+        assert gemini_resp.json()["status"] == "answered"
+        assert len(groq_calls) == 1
+        assert len(gemini_calls) == 1
+
+        qwen_resp = client.post(
+            "/api/ask",
+            json={"question": "What is the apixaban dose?", "model": "qwen"},
+        )
+        assert qwen_resp.status_code == 200
+        assert len(groq_calls) == 2
+
+        invalid_resp = client.post(
+            "/api/ask",
+            json={"question": "What is the apixaban dose?", "model": "unknown"},
+        )
+        assert invalid_resp.status_code == 422
+
+
+def test_ask_sanitizes_groq_error_on_503_and_does_not_log_question(
+    tmp_path: Path,
+    caplog: object,
+) -> None:
+    """POST /api/ask returns generic 503 detail on Groq failure without leaking internals."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    app = create_app(
+        retriever=lambda q: (chunks[:1], None),
+        groq_client=_make_stub_groq_client(
+            AnswerModel(status="not_in_label"),
+            error_message="GROQ_SECRET_UPSTREAM_DETAIL",
+        ),
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+    )
+    with TestClient(app) as client:
+        with caplog.at_level(logging.DEBUG):  # type: ignore[attr-defined]
+            resp = client.post(
+                "/api/ask",
+                json={"question": "apixaban groq_503_sentinel?"},
+            )
+        assert resp.status_code == 503
+        assert "GROQ_SECRET_UPSTREAM_DETAIL" not in resp.text
+        assert (
+            resp.json()["detail"]
+            == "Answer generation is temporarily unavailable. Please try again."
+        )
+        assert "groq_503_sentinel" not in caplog.text  # type: ignore[attr-defined]
+
+
+def test_ask_rate_limit_returns_429_with_retry_after(tmp_path: Path) -> None:
+    """POST /api/ask returns 429 with Retry-After when the per-client limit is exceeded."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    payload = AnswerModel(status="not_in_label")
+    app = create_app(
+        retriever=lambda q: (chunks[:1], None),
+        groq_client=_make_stub_groq_client(payload),
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+        ask_rate_limit=2,
+        rate_limit_window_s=60.0,
+    )
+    with TestClient(app) as client:
+        for _ in range(2):
+            ok = client.post("/api/ask", json={"question": "apixaban dose?"})
+            assert ok.status_code == 200
+        limited = client.post("/api/ask", json={"question": "apixaban dose?"})
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) >= 1
+
+
+def test_label_page_rate_limit_returns_429_with_retry_after(tmp_path: Path) -> None:
+    """GET /api/labels/{drug_id}/pages/{page_num} returns 429 when rate limit is exceeded."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    app = create_app(
+        retriever=lambda q: (chunks[:1], None),
+        groq_client=_make_stub_groq_client(AnswerModel(status="not_in_label")),
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+        page_rate_limit=2,
+        rate_limit_window_s=60.0,
+    )
+    with TestClient(app) as client:
+        for _ in range(2):
+            ok = client.get("/api/labels/apixaban/pages/1")
+            assert ok.status_code == 200
+        limited = client.get("/api/labels/apixaban/pages/1")
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) >= 1
+
+
+def test_lifespan_manages_shared_groq_client(tmp_path: Path, monkeypatch: object) -> None:
+    """lifespan creates a shared Groq httpx.Client when GROQ_API_KEY is set and closes it."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "apixaban.pdf").write_bytes(FIXTURE_PDF.read_bytes())
+
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text("\n".join(c.model_dump_json() for c in chunks) + "\n", encoding="utf-8")
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")  # type: ignore[attr-defined]
+    app = create_app(
+        retriever=lambda q: (chunks[:1], None),
+        raw_dir=raw_dir,
+        chunks_path=chunks_path,
+    )
+    with TestClient(app):
+        shared_client = app.state.groq_client
+        assert isinstance(shared_client, httpx.Client)
+        assert shared_client.headers["authorization"] == "Bearer test-groq-key"
+        assert not shared_client.is_closed
+    assert shared_client.is_closed

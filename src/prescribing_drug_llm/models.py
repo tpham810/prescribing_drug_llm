@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+ModelChoice = Literal["qwen", "gemini"]
+DEFAULT_MODEL_CHOICE: ModelChoice = "qwen"
+
 
 class LLMCitation(BaseModel):
     """Citation emitted by Gemini referencing a retrieved chunk_id and verbatim quote."""

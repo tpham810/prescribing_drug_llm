@@ -511,6 +511,60 @@ details[open] .boxed-warning-toggle::after {
   background: var(--paper);
 }
 
+.model-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.model-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.model-toggle {
+  display: inline-flex;
+  border: 2px solid var(--ink);
+}
+
+.model-option {
+  position: relative;
+  padding: 0.2rem 0.65rem;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.model-option + .model-option {
+  border-left: 2px solid var(--ink);
+}
+
+.model-option:hover:not(:has(input:disabled)):not(.is-active) {
+  background: var(--cobalt-tint);
+}
+
+.model-option.is-active {
+  background: var(--cobalt);
+  color: var(--paper);
+}
+
+.model-option:has(input:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.model-option:has(input:focus-visible) {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
 .composer {
   display: flex;
   align-items: flex-end;
