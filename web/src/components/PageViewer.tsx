@@ -32,9 +32,14 @@ export function PageViewer({ citation, onClose }: PageViewerProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="page-viewer-title"
-      onClick={onClose}
     >
-      <div className="page-viewer-dialog" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="page-viewer-backdrop-btn"
+        aria-label="Close page viewer"
+        onClick={onClose}
+      />
+      <div className="page-viewer-dialog">
         <div className="page-viewer-header">
           <h2 id="page-viewer-title" className="page-viewer-title">
             {citation.drug_id} — §{citation.section_number} {citation.section_title} (Page{' '}

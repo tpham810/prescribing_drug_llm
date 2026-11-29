@@ -76,7 +76,8 @@ export function App() {
           </button>
         </form>
 
-        <div className="example-chips" role="group" aria-label="Example questions">
+        <fieldset className="example-chips">
+          <legend className="sr-only">Example questions</legend>
           {EXAMPLE_QUESTIONS.map((ex) => (
             <button
               key={ex}
@@ -88,7 +89,7 @@ export function App() {
               {ex}
             </button>
           ))}
-        </div>
+        </fieldset>
 
         {error && (
           <div className="error-banner" role="alert">

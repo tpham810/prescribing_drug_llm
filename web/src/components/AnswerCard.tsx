@@ -27,13 +27,13 @@ export function AnswerCard({ response, onSelectCitation }: AnswerCardProps) {
           {response.summary && <p className="answer-summary">{response.summary}</p>}
           {response.claims.length > 0 && (
             <ul className="claims-list">
-              {response.claims.map((claim, idx) => (
-                <li key={idx} className="claim-item">
+              {response.claims.map((claim) => (
+                <li key={claim.text} className="claim-item">
                   <p className="claim-text">{claim.text}</p>
                   <div className="claim-citations">
-                    {claim.citations.map((cit, cIdx) => (
+                    {claim.citations.map((cit) => (
                       <CitationChip
-                        key={`${cit.chunk_id}-${cIdx}`}
+                        key={`${cit.chunk_id}-${cit.page}-${cit.quote}`}
                         citation={cit}
                         onSelect={onSelectCitation}
                       />
