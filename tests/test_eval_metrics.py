@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from eval.report import (
@@ -9,6 +10,7 @@ from eval.report import (
     citation_check_a,
     dose_exact_match,
     false_abstention_rate,
+    load_boxed_drugs,
     section_hit_rate,
     status_abstention_correctness,
 )
@@ -98,3 +100,21 @@ def test_citation_check_a_reads_raw_pdf_and_normalizes_pipes(tmp_path: Path) -> 
         raw_dir=raw_dir,
     )
     assert bad is False
+
+
+def test_load_boxed_drugs_derives_from_chunks_jsonl(tmp_path: Path) -> None:
+    """load_boxed_drugs derives boxed-warning drugs from chunks.jsonl and falls back if missing."""
+    chunks_path = tmp_path / "chunks.jsonl"
+    chunks_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"drug_id": "custom_drug", "section_number": "BOXED WARNING"}),
+                json.dumps({"drug_id": "plain_drug", "section_number": "2.1"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert load_boxed_drugs(chunks_path) == {"custom_drug"}
+    fallback = load_boxed_drugs(tmp_path / "missing.jsonl")
+    assert "apixaban" in fallback

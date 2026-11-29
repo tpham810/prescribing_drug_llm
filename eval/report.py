@@ -10,8 +10,45 @@ from typing import Any
 
 import pymupdf
 
-from prescribing_drug_llm.chunk import DEFAULT_RAW_DIR
+from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_RAW_DIR
 from prescribing_drug_llm.verify import normalize
+
+_FALLBACK_BOXED_DRUGS = frozenset(
+    {
+        "lisinopril",
+        "losartan",
+        "metformin",
+        "levothyroxine",
+        "sertraline",
+        "escitalopram",
+        "fluoxetine",
+        "bupropion_xl",
+        "montelukast",
+        "warfarin",
+        "apixaban",
+        "rivaroxaban",
+        "clopidogrel",
+        "oxycodone_er",
+    }
+)
+
+
+def load_boxed_drugs(chunks_path: Path = DEFAULT_CHUNKS_PATH) -> set[str]:
+    """Derive boxed-warning drug IDs from chunks.jsonl, falling back if absent."""
+    if not chunks_path.exists():
+        return set(_FALLBACK_BOXED_DRUGS)
+    found: set[str] = set()
+    with chunks_path.open(encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("section_number") == "BOXED WARNING":
+                drug_id = str(row.get("drug_id", "")).strip()
+                if drug_id:
+                    found.add(drug_id)
+    return found
+
 
 ABSTENTION_STATUSES = {"not_in_label", "drug_not_found", "low_confidence"}
 _DOSE_RE = re.compile(
@@ -202,6 +239,7 @@ def generate_summary(
     questions_path: Path = Path("eval/questions.jsonl"),
     results_dir: Path = Path("eval/results"),
     raw_dir: Path = DEFAULT_RAW_DIR,
+    chunks_path: Path = DEFAULT_CHUNKS_PATH,
     use_judge: bool = True,
 ) -> str:
     """Generate eval/results/summary.md comparing all available systems on split."""
@@ -216,22 +254,7 @@ def generate_summary(
                 if q.get("split") == split:
                     questions[str(q["id"])] = q
 
-    boxed_drugs = {
-        "lisinopril",
-        "losartan",
-        "metformin",
-        "levothyroxine",
-        "sertraline",
-        "escitalopram",
-        "fluoxetine",
-        "bupropion_xl",
-        "montelukast",
-        "warfarin",
-        "apixaban",
-        "rivaroxaban",
-        "clopidogrel",
-        "oxycodone_er",
-    }
+    boxed_drugs = load_boxed_drugs(chunks_path)
 
     header = (
         "| System | Accuracy (≥80%) | Citation Support (≥90%) | Abstention (≥80%) | "

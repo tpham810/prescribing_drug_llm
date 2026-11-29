@@ -131,45 +131,47 @@ def _inside_any_bbox(
 def _extract_lines(pdf_path: Path) -> tuple[list[_Line], int]:
     """Extract ordered lines with bold/font-size/bbox metadata from a PDF."""
     doc = pymupdf.open(pdf_path)
-    total_pages = len(doc)
-    lines: list[_Line] = []
-    for page_idx in range(total_pages):
-        page_num = page_idx + 1
-        page_dict = doc[page_idx].get_text("dict")
-        for block in page_dict.get("blocks", []):
-            if block.get("type") != 0:
-                continue
-            for line in block.get("lines", []):
-                spans = line.get("spans", [])
-                if not spans:
+    try:
+        total_pages = len(doc)
+        lines: list[_Line] = []
+        for page_idx in range(total_pages):
+            page_num = page_idx + 1
+            page_dict = doc[page_idx].get_text("dict")
+            for block in page_dict.get("blocks", []):
+                if block.get("type") != 0:
                     continue
-                text = "".join(s.get("text", "") for s in spans).strip()
-                if not text or _NOISE_LINE_RE.match(text):
-                    continue
-                max_size = max(float(s.get("size", 0.0)) for s in spans)
-                is_bold = any(
-                    bool(s.get("flags", 0) & 16) or "bold" in str(s.get("font", "")).lower()
-                    for s in spans
-                    if s.get("text", "").strip()
-                )
-                raw_bbox = line.get("bbox", (0.0, 0.0, 0.0, 0.0))
-                bbox = (
-                    float(raw_bbox[0]),
-                    float(raw_bbox[1]),
-                    float(raw_bbox[2]),
-                    float(raw_bbox[3]),
-                )
-                lines.append(
-                    _Line(
-                        page=page_num,
-                        text=text,
-                        is_bold=is_bold,
-                        font_size=max_size,
-                        bbox=bbox,
+                for line in block.get("lines", []):
+                    spans = line.get("spans", [])
+                    if not spans:
+                        continue
+                    text = "".join(s.get("text", "") for s in spans).strip()
+                    if not text or _NOISE_LINE_RE.match(text):
+                        continue
+                    max_size = max(float(s.get("size", 0.0)) for s in spans)
+                    is_bold = any(
+                        bool(s.get("flags", 0) & 16) or "bold" in str(s.get("font", "")).lower()
+                        for s in spans
+                        if s.get("text", "").strip()
                     )
-                )
-    doc.close()
-    return lines, total_pages
+                    raw_bbox = line.get("bbox", (0.0, 0.0, 0.0, 0.0))
+                    bbox = (
+                        float(raw_bbox[0]),
+                        float(raw_bbox[1]),
+                        float(raw_bbox[2]),
+                        float(raw_bbox[3]),
+                    )
+                    lines.append(
+                        _Line(
+                            page=page_num,
+                            text=text,
+                            is_bold=is_bold,
+                            font_size=max_size,
+                            bbox=bbox,
+                        )
+                    )
+        return lines, total_pages
+    finally:
+        doc.close()
 
 
 def _build_section(
