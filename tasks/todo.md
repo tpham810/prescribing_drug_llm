@@ -214,7 +214,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 
 ## Phase 4 — Finish
 
-### - [ ] T13: UI completion
+### - [x] T13: UI completion
 
 **Description:** Boxed warnings go in a callout pinned above the answer (with an icon and a heading, not color alone). Clicking a citation chip opens the rendered page image. Flagged citations show a warning icon with a text label. The footer shows each label's manufacturer, revision date and PDF link. Add example-question chips, loading and error states, and keyboard focus order and visible focus.
 
@@ -242,7 +242,7 @@ Definition of Done for every task: tests pass (`uv run pytest`), lint is clean (
 **Files:** `eval/results/*`, `eval/human_grades.csv`
 **Scope:** S (plus about half a day of human grading)
 
-### - [ ] T16: README
+### - [x] T16: README
 
 **Description:** Cover the project summary, setup (`uv sync`, `.env`, `download`, `build_index`, API, UI), how to run the tests and the eval, the disclaimer, a results table copied from `summary.md`, known limits (PLR only, one label per drug, no off-label coverage) and the Gemini data note.
 
