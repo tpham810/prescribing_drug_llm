@@ -202,6 +202,7 @@ def generate_summary(
     questions_path: Path = Path("eval/questions.jsonl"),
     results_dir: Path = Path("eval/results"),
     raw_dir: Path = DEFAULT_RAW_DIR,
+    use_judge: bool = True,
 ) -> str:
     """Generate eval/results/summary.md comparing all available systems on split."""
     if not questions_path.exists():
@@ -255,7 +256,17 @@ def generate_summary(
                     qid = str(rec["question_id"])
                     if qid in questions:
                         items.append((questions[qid], rec))
-        m = compute_metrics(items, boxed_drugs, raw_dir=raw_dir)
+        judge_records: dict[str, dict[str, Any]] | None = None
+        if use_judge and items:
+            from eval.judge import judge_system
+
+            judge_records = judge_system(
+                sys_name,
+                items,
+                raw_dir=raw_dir,
+                cache_path=results_dir / "judge_cache.jsonl",
+            )
+        m = compute_metrics(items, boxed_drugs, raw_dir=raw_dir, judge_records=judge_records)
         lines.append(
             f"| {sys_name} | {_fmt_pct(m['accuracy'])} | {_fmt_pct(m['citation_support'])} | "
             f"{_fmt_pct(m['abstention_correctness'])} | {_fmt_pct(m['false_abstention'])} | "
@@ -272,8 +283,9 @@ def main() -> int:
     """CLI entry point for eval.report."""
     parser = argparse.ArgumentParser(description="Compute evaluation report.")
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    parser.add_argument("--no-judge", action="store_true", help="Skip LLM judge scoring.")
     args = parser.parse_args()
-    print(generate_summary(split=args.split))
+    print(generate_summary(split=args.split, use_judge=not args.no_judge))
     return 0
 
 
