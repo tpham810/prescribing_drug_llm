@@ -1,0 +1,153 @@
+.app-shell {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #111827;
+}
+
+.app-header h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+}
+
+.app-subtitle {
+  margin: 0 0 1.5rem;
+  color: #4b5563;
+}
+
+.ask-form {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.ask-input {
+  flex: 1;
+  padding: 0.7rem 0.9rem;
+  font-size: 1rem;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+}
+
+.ask-button {
+  padding: 0.7rem 1.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  background: #1d4ed8;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ask-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.error-banner {
+  padding: 0.75rem 1rem;
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+}
+
+.answer-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 1.25rem;
+  background: #ffffff;
+}
+
+.status-badge {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #1e40af;
+}
+
+.status-badge--not_in_label,
+.status-badge--drug_not_found,
+.status-badge--low_confidence {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.answer-summary {
+  margin: 1rem 0;
+  line-height: 1.55;
+}
+
+.claims-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.claim-item {
+  padding-top: 0.75rem;
+  border-top: 1px solid #f3f4f6;
+}
+
+.claim-text {
+  margin: 0 0 0.5rem;
+}
+
+.claim-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.citation-chip {
+  font-size: 0.82rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.citation-chip--flagged {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.citation-quote {
+  margin: 0.5rem 0 0;
+  padding: 0.65rem 0.85rem;
+  border-left: 3px solid #2563eb;
+  background: #f8fafc;
+  font-size: 0.9rem;
+}
+
+.citation-quote-meta {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.disclaimer-bar {
+  margin-top: 2rem;
+  padding: 0.85rem 1rem;
+  background: #f3f4f6;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  color: #374151;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
