@@ -101,6 +101,74 @@ def test_retrieve_filters_to_matched_drugs_only() -> None:
     assert got[0].drug_id == "apixaban"
 
 
+class _StubReranker:
+    """Deterministic stub cross-encoder for offline hybrid retrieval tests."""
+
+    def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+        scores: list[float] = []
+        for q, text in pairs:
+            score = 1.0 if any(w in text.lower() for w in q.lower().split() if len(w) > 4) else -3.0
+            scores.append(score)
+        return scores
+
+
+def test_hybrid_pair_question_returns_both_drugs() -> None:
+    """Pair questions in hybrid mode return at least 2 chunks per drug when available."""
+    chunks = _sample_chunks() + [
+        Chunk(
+            chunk_id="clopidogrel-5.1-001",
+            drug_id="clopidogrel",
+            section_number="5.1",
+            section_title="Diminished Antiplatelet Activity",
+            page_start=6,
+            page_end=6,
+            is_table=False,
+            label_revision_date="2025-06",
+            text="Concomitant use of omeprazole reduces clopidogrel active metabolite.",
+        ),
+        Chunk(
+            chunk_id="omeprazole-7.1-001",
+            drug_id="omeprazole",
+            section_number="7.1",
+            section_title="Clopidogrel Interaction",
+            page_start=12,
+            page_end=12,
+            is_table=False,
+            label_revision_date="2024-03",
+            text="Avoid concomitant use of Prilosec with clopidogrel.",
+        ),
+        Chunk(
+            chunk_id="omeprazole-12.3-001",
+            drug_id="omeprazole",
+            section_number="12.3",
+            section_title="Pharmacokinetics",
+            page_start=18,
+            page_end=18,
+            is_table=False,
+            label_revision_date="2024-03",
+            text="Omeprazole inhibits CYP2C19 metabolism of clopidogrel.",
+        ),
+    ]
+    client = chromadb.EphemeralClient()
+    embedder = _StubEmbedder()
+    index_chunks(chunks, client=client, embedder=embedder)
+    collection = client.get_collection(name=COLLECTION_NAME)
+
+    got, top_score = retrieve(
+        "Can clopidogrel be taken with omeprazole?",
+        collection=collection,
+        embedder=embedder,
+        reranker=_StubReranker(),
+        all_chunks=chunks,
+        mode="hybrid",
+        top_k=4,
+    )
+    assert top_score is not None
+    drug_ids = [c.drug_id for c in got]
+    assert drug_ids.count("clopidogrel") >= 2
+    assert drug_ids.count("omeprazole") >= 2
+
+
 def test_rebuilding_index_leaves_no_duplicates() -> None:
     """Running index_chunks twice leaves the exact same chunk count."""
     client = chromadb.EphemeralClient()

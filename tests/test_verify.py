@@ -147,4 +147,18 @@ def test_answer_status_transitions_and_boxed_warning() -> None:
     assert len(res_ok.claims) == 1
     assert res_ok.boxed_warnings[0].drug_id == "apixaban"
     assert res_ok.labels[0].drug_id == "apixaban"
+    # 4. Top rerank score below threshold -> low_confidence without calling LLM
+    res_low = answer(
+        "apixaban off-label?",
+        client=_StubGeminiClient(
+            AnswerModel(status="answered", summary="should not run", claims=[])
+        ),
+        retriever=lambda q: ([chunk], -5.0),
+        boxed_warnings_override=bw,
+    )
+    assert res_low.status == "low_confidence"
+    assert res_low.summary == ""
+    assert res_low.claims == []
+    assert len(res_low.boxed_warnings) == 1
+
     assert normalize("  Hello—World!  ") == "hello-world!"

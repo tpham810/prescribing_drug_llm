@@ -149,7 +149,7 @@ def run_eval(
 
                 def _hybrid_ret(text: str) -> tuple[list[Any], float | None]:
                     matched = match_drugs(text)
-                    chunks, score = retrieve(text, matched_drugs=matched)
+                    chunks, score = retrieve(text, matched_drugs=matched, mode="hybrid")
                     captured_score[0] = score
                     return chunks, score
 

@@ -24,6 +24,7 @@ from prescribing_drug_llm.retrieve import match_drugs, retrieve
 from prescribing_drug_llm.verify import verify_claims
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+CONFIDENCE_THRESHOLD = -2.0  # Initial threshold pending dev-split tuning (T12)
 
 _SYSTEM_PROMPT = (
     "You are a clinical pharmacology assistant answering questions strictly from the "
@@ -158,9 +159,17 @@ def answer(
         else _load_boxed_warnings(matched, chunks_path=chunks_path)
     )
 
-    chunks, _top_score = (
-        retriever(question) if retriever is not None else retrieve(question, matched_drugs=matched)
+    chunks, top_score = (
+        retriever(question)
+        if retriever is not None
+        else retrieve(question, matched_drugs=matched, mode="hybrid")
     )
+    if top_score is not None and top_score < CONFIDENCE_THRESHOLD:
+        return AskResponse(
+            status="low_confidence",
+            boxed_warnings=boxed,
+            labels=labels,
+        )
     if not chunks:
         return AskResponse(
             status="not_in_label",

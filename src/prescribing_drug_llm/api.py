@@ -21,7 +21,7 @@ from prescribing_drug_llm.build_index import (
 from prescribing_drug_llm.chunk import DEFAULT_CHUNKS_PATH, DEFAULT_CSV, DEFAULT_RAW_DIR, Chunk
 from prescribing_drug_llm.generate import GeminiCallError, answer
 from prescribing_drug_llm.models import AskResponse
-from prescribing_drug_llm.retrieve import match_drugs, retrieve
+from prescribing_drug_llm.retrieve import get_reranker, load_chunks, match_drugs, retrieve
 
 
 class AskRequest(BaseModel):
@@ -74,6 +74,8 @@ def create_app(
         app_instance.state.drug_ids = {d.drug_id for d in app_instance.state.drugs}
         if retriever is None:
             embedder = get_embedder()
+            reranker = get_reranker()
+            all_chunks = load_chunks(chunks_path)
             client = chromadb.PersistentClient(path=str(chroma_dir))
             collection = client.get_collection(name=COLLECTION_NAME)
 
@@ -84,6 +86,9 @@ def create_app(
                     matched_drugs=matched,
                     collection=collection,
                     embedder=embedder,
+                    reranker=reranker,
+                    all_chunks=all_chunks,
+                    mode="hybrid",
                     csv_path=csv_path,
                 )
 
