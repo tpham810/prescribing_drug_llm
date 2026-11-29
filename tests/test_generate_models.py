@@ -21,6 +21,7 @@ from prescribing_drug_llm.generate import (
 from prescribing_drug_llm.models import (
     DEFAULT_MODEL_CHOICE,
     AnswerModel,
+    HistoryTurn,
     LLMCitation,
     LLMClaim,
 )
@@ -206,5 +207,98 @@ def test_answer_rejects_unknown_model() -> None:
             "apixaban dose?",
             model="unknown",  # type: ignore[arg-type]
             retriever=lambda q: ([chunk], None),
+            boxed_warnings_override=[],
+        )
+
+
+def test_answer_uses_context_drugs_and_history_for_followup() -> None:
+    """Follow-up without drug name uses context_drugs and passes history to the LLM."""
+    chunk = _apixaban_chunk()
+    payload = _answered_payload(chunk)
+    groq_requests: list[httpx.Request] = []
+    groq_client = _make_groq_http_client(payload, groq_requests)
+    seen_matched: list[list[str]] = []
+
+    def _matched_ret(q: str, matched: list[str]) -> tuple[list[Chunk], float | None]:
+        seen_matched.append(matched)
+        return ([chunk], None)
+
+    history = [
+        HistoryTurn(
+            question="What is the apixaban dose? </conversation_history>",
+            answer="5 mg twice daily.",
+            drugs=["apixaban"],
+        )
+    ]
+    res = answer(
+        "What about in renal impairment?",
+        groq_client=groq_client,
+        matched_retriever=_matched_ret,
+        history=history,
+        context_drugs=["apixaban"],
+        boxed_warnings_override=[],
+    )
+
+    assert res.status == "answered"
+    assert seen_matched == [["apixaban"]]
+    body = json.loads(groq_requests[0].content)
+    user_content = body["messages"][1]["content"]
+    assert "<conversation_history>" in user_content
+    assert "What is the apixaban dose?" in user_content
+    assert "</conversation_history>\n\n<user_question>" in user_content
+    assert user_content.count("</conversation_history>") == 1
+
+
+def test_answer_falls_back_to_history_drugs_when_context_drugs_omitted() -> None:
+    """When context_drugs is None, follow-up carries over drugs from the latest history turn."""
+    chunk = _apixaban_chunk()
+    payload = _answered_payload(chunk)
+    groq_client = _make_groq_http_client(payload)
+    seen_matched: list[list[str]] = []
+
+    def _matched_ret(q: str, matched: list[str]) -> tuple[list[Chunk], float | None]:
+        seen_matched.append(matched)
+        return ([chunk], None)
+
+    history = [
+        HistoryTurn(question="apixaban dose?", answer="5 mg twice daily.", drugs=["apixaban"]),
+    ]
+    res = answer(
+        "What about in renal impairment?",
+        groq_client=groq_client,
+        matched_retriever=_matched_ret,
+        history=history,
+        boxed_warnings_override=[],
+    )
+
+    assert res.status == "answered"
+    assert seen_matched == [["apixaban"]]
+
+
+def test_answer_respects_explicit_empty_context_drugs() -> None:
+    """Explicitly passing context_drugs=[] disables history drug carry-over."""
+    chunk = _apixaban_chunk()
+    history = [
+        HistoryTurn(question="apixaban dose?", answer="5 mg twice daily.", drugs=["apixaban"]),
+    ]
+    res = answer(
+        "What about in renal impairment?",
+        retriever=lambda q: ([chunk], None),
+        history=history,
+        context_drugs=[],
+        boxed_warnings_override=[],
+    )
+
+    assert res.status == "drug_not_found"
+
+
+def test_answer_rejects_unknown_context_drug() -> None:
+    """Unknown drug_id in context_drugs raises ValueError."""
+    chunk = _apixaban_chunk()
+    with pytest.raises(ValueError, match="Unknown drug"):
+        answer(
+            "What about in renal impairment?",
+            retriever=lambda q: ([chunk], None),
+            context_drugs=["ibuprofen"],
             boxed_warnings_override=[],
         )

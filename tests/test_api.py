@@ -475,3 +475,60 @@ def test_lifespan_manages_shared_groq_client(tmp_path: Path, monkeypatch: object
         assert shared_client.headers["authorization"] == "Bearer test-groq-key"
         assert not shared_client.is_closed
     assert shared_client.is_closed
+
+
+def test_ask_endpoint_followup_with_history_and_context_drugs(tmp_path: Path) -> None:
+    """POST /api/ask carries over context_drugs and passes history to the LLM."""
+    parsed = parse_label(FIXTURE_PDF, drug_id="apixaban", extract_tables=False)
+    chunks = chunk_label(parsed, label_revision_date="2026-11")
+    sec21 = next(c for c in chunks if c.section_number == "2.1")
+    quote = " ".join(sec21.text.split()[:8])
+    payload = AnswerModel(
+        status="answered",
+        summary="",
+        claims=[
+            LLMClaim(
+                text="See Section 2.1.",
+                citations=[LLMCitation(chunk_id=sec21.chunk_id, quote=quote)],
+            )
+        ],
+    )
+    calls: list[httpx.Request] = []
+    groq_client = _make_stub_groq_client(payload, calls=calls)
+
+    with _build_fixture_app(tmp_path, payload, groq_client=groq_client) as client:
+        resp = client.post(
+            "/api/ask",
+            json={
+                "question": "What about in renal impairment?",
+                "history": [
+                    {
+                        "question": "What is the apixaban dose?",
+                        "answer": "5 mg twice daily.",
+                        "drugs": ["apixaban"],
+                    }
+                ],
+                "context_drugs": ["apixaban"],
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "answered"
+        assert [lbl["drug_id"] for lbl in body["labels"]] == ["apixaban"]
+        assert len(body["boxed_warnings"]) == 1
+        assert len(calls) == 1
+        assert b"<conversation_history>" in calls[0].content
+
+
+def test_ask_endpoint_rejects_unknown_context_drug_with_422(tmp_path: Path) -> None:
+    """POST /api/ask returns 422 when context_drugs contains an unknown drug_id."""
+    payload = AnswerModel(status="not_in_label")
+    with _build_fixture_app(tmp_path, payload) as client:
+        resp = client.post(
+            "/api/ask",
+            json={
+                "question": "What about in renal impairment?",
+                "context_drugs": ["ibuprofen"],
+            },
+        )
+        assert resp.status_code == 422

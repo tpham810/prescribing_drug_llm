@@ -267,7 +267,14 @@ def generate_summary(
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
 
-    for sys_name in ("rag-dense", "rag-hybrid", "baseline"):
+    for sys_name in (
+        "rag-dense",
+        "rag-hybrid",
+        "baseline",
+        "rag-dense-qwen",
+        "rag-hybrid-qwen",
+        "baseline-qwen",
+    ):
         res_path = results_dir / f"{split}-{sys_name}.jsonl"
         if not res_path.exists():
             continue

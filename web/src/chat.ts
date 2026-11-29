@@ -3,6 +3,7 @@ import {
 	type Citation,
 	type Claim,
 	drugName,
+	type HistoryTurn,
 	type ModelChoice,
 } from "./api.ts";
 
@@ -20,6 +21,28 @@ export function lastDrugs(turns: Turn[]): string[] {
 	const labels = turns.findLast((t) => t.response?.labels.length)?.response
 		?.labels;
 	return labels?.map((l) => l.drug_id) ?? [];
+}
+
+/** Build conversation history from completed label-grounded turns. */
+export function buildHistory(turns: Turn[]): HistoryTurn[] {
+	const history: HistoryTurn[] = [];
+	for (const turn of turns) {
+		const res = turn.response;
+		if (!res || res.status === "drug_not_found") continue;
+		const answer = res.claims.map((c) => c.text).join(" ") || res.summary;
+		history.push({
+			question: turn.question,
+			answer,
+			drugs: res.labels.map((l) => l.drug_id),
+		});
+	}
+	return history;
+}
+
+export function placeholderText(activeDrugs: string[]): string {
+	return activeDrugs.length > 0
+		? `Ask a follow-up about ${activeDrugs.map(drugName).join(" and ")}…`
+		: "Ask about a drug…";
 }
 
 /**

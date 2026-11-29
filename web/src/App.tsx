@@ -7,7 +7,7 @@ import {
 	type ModelChoice,
 } from "./api";
 import "./App.css";
-import { firstWarningTurns, followUp, type Turn } from "./chat";
+import { buildHistory, firstWarningTurns, followUp, type Turn } from "./chat";
 import { ChatTurn } from "./components/ChatTurn";
 import { Composer } from "./components/Composer";
 import { PageViewer } from "./components/PageViewer";
@@ -23,6 +23,7 @@ const EXAMPLE_QUESTIONS = [
 export function App() {
 	// The conversation lives in memory only: nothing is stored, and a reload clears it.
 	const [turns, setTurns] = useState<Turn[]>([]);
+	const [activeDrugs, setActiveDrugs] = useState<string[]>([]);
 	const [draft, setDraft] = useState("");
 	const [model, setModel] = useState<ModelChoice>(DEFAULT_MODEL);
 	const [selected, setSelected] = useState<Citation | null>(null);
@@ -51,6 +52,8 @@ export function App() {
 		id: number,
 		question: string,
 		selectedModel: ModelChoice = model,
+		priorTurns: Turn[] = turns.filter((t) => t.id < id),
+		contextDrugs: string[] = activeDrugs,
 	) {
 		// A turn removed by "New chat" matches nothing, so its late reply is dropped.
 		const update = (turn: Turn) =>
@@ -58,12 +61,19 @@ export function App() {
 		update({ id, question, model: selectedModel });
 		focusInput();
 		try {
+			const response = await askQuestion(question, selectedModel, {
+				history: buildHistory(priorTurns),
+				contextDrugs,
+			});
 			update({
 				id,
 				question,
 				model: selectedModel,
-				response: await askQuestion(question, selectedModel),
+				response,
 			});
+			if (response.labels.length > 0) {
+				setActiveDrugs(response.labels.map((l) => l.drug_id));
+			}
 		} catch (err) {
 			update({
 				id,
@@ -78,13 +88,15 @@ export function App() {
 		const question = text.trim();
 		if (!question || busy) return;
 		const id = nextId.current++;
+		const priorTurns = turns;
 		setDraft("");
 		setTurns((all) => [...all, { id, question, model }]);
-		void run(id, question, model);
+		void run(id, question, model, priorTurns, activeDrugs);
 	}
 
 	function newChat() {
 		setTurns([]);
+		setActiveDrugs([]);
 		setSelected(null);
 		setDraft("");
 		focusInput();
@@ -124,8 +136,8 @@ export function App() {
 								citations.
 							</p>
 							<p>
-								Name a drug in your question. For a follow-up, you can reuse the
-								last one in one click.
+								Name a drug in your question, then ask follow-up questions
+								naturally while the drug context stays active.
 							</p>
 							<ul className="examples" aria-label="Example questions">
 								{EXAMPLE_QUESTIONS.map((example) => (
@@ -207,8 +219,13 @@ export function App() {
 					<Composer
 						value={draft}
 						busy={busy}
+						activeDrugs={activeDrugs}
 						inputRef={inputRef}
 						onChange={setDraft}
+						onRemoveDrug={(drugId) => {
+							setActiveDrugs((all) => all.filter((d) => d !== drugId));
+							focusInput();
+						}}
 						onSend={() => send(draft)}
 					/>
 					<footer className="disclaimer">

@@ -10,6 +10,14 @@ ModelChoice = Literal["qwen", "gemini"]
 DEFAULT_MODEL_CHOICE: ModelChoice = "qwen"
 
 
+class HistoryTurn(BaseModel):
+    """Prior conversation turn passed as context for follow-up questions."""
+
+    question: str = Field(..., min_length=1, max_length=500)
+    answer: str = Field(default="", max_length=2000)
+    drugs: list[str] = Field(default_factory=list, max_length=2)
+
+
 class LLMCitation(BaseModel):
     """Citation emitted by Gemini referencing a retrieved chunk_id and verbatim quote."""
 

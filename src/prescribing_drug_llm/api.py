@@ -33,7 +33,13 @@ from prescribing_drug_llm.generate import (
     answer,
     load_boxed_warnings_map,
 )
-from prescribing_drug_llm.models import DEFAULT_MODEL_CHOICE, AskResponse, LabelInfo, ModelChoice
+from prescribing_drug_llm.models import (
+    DEFAULT_MODEL_CHOICE,
+    AskResponse,
+    HistoryTurn,
+    LabelInfo,
+    ModelChoice,
+)
 from prescribing_drug_llm.retrieve import (
     build_bm25_by_drug,
     get_reranker,
@@ -92,6 +98,8 @@ class AskRequest(BaseModel):
 
     question: str = Field(..., min_length=1, max_length=500)
     model: ModelChoice = DEFAULT_MODEL_CHOICE
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
+    context_drugs: list[str] | None = Field(default=None, max_length=2)
 
 
 class DrugSummary(BaseModel):
@@ -223,6 +231,8 @@ def create_app(
             return answer(
                 req.question,
                 model=req.model,
+                history=req.history,
+                context_drugs=req.context_drugs,
                 client=gemini_client,
                 groq_client=application.state.groq_client,
                 retriever=application.state.retriever,
