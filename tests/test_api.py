@@ -54,6 +54,7 @@ def _build_fixture_app(tmp_path: Path, payload: AnswerModel) -> TestClient:
             matched_drugs=["apixaban"],
             collection=collection,
             embedder=embedder,
+            top_k=len(chunks),
         )
 
     app = create_app(
