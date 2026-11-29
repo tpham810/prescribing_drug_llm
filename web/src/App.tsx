@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type SubmitEvent, useState } from 'react';
 import { type AskResponse, askQuestion, type Citation } from './api';
 import { AnswerCard } from './components/AnswerCard';
 import { BoxedWarning } from './components/BoxedWarning';
@@ -37,7 +37,7 @@ export function App() {
     }
   }
 
-  function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     void submitQuestion(question);
   }
